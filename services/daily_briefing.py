@@ -39,7 +39,11 @@ SECTION_SHORT = {
 }
 MAX_ITEMS = 25  # Discord 下拉選單最多 25 個選項
 MESSAGE_LIMIT = 1900
-ACK_STAGE = "早報"
+ACK_STAGE = task_notifications.BRIEFING_STAGE
+# 寫進「提醒確認」時，非「快到期」的區塊用這幾個字說明是哪一種（M3-33）
+SECTION_STAGE_LABELS = {
+    SECTION_OVERDUE: "已逾期", SECTION_NEEDS_FIX: "需修改", SECTION_AWAITING: "等公司確認",
+}
 
 
 @dataclass(frozen=True)
@@ -238,6 +242,41 @@ def queue_stages(state: dict, task_id: str, stages: list[str], now: datetime) ->
 
 def queued_task_ids(state: dict) -> set[str]:
     return set(state.get("briefing_queue", {}))
+
+
+def queued_stages(state: dict) -> dict[str, list[str]]:
+    """佇列裡每筆任務這次到期的提醒階段（例如 ["1 天前"]）。"""
+    return {
+        task_id: list((entry or {}).get("stages") or [])
+        for task_id, entry in state.get("briefing_queue", {}).items()
+    }
+
+
+def ack_stage_label(item: BriefingItem, stages_by_task: dict[str, list[str]]) -> str:
+    """「提醒確認」那一行的階段：`早報・1 天前`、`早報・已逾期`（M3-33）。
+
+    原本每一行都只寫「早報」，控方看不出哪一行是「1 天前」那次提醒（2026-11-26 李葳）。
+    """
+    if item.section == SECTION_DUE_SOON:
+        detail = "、".join(
+            stage for stage in stages_by_task.get(item.task.page_id, []) if stage != repositories.OVERDUE_STAGE
+        )
+    else:
+        detail = SECTION_STAGE_LABELS.get(item.section, "")
+    return f"{ACK_STAGE}・{detail}" if detail else ACK_STAGE
+
+
+def briefing_is_stale(day_code: str, latest_day: str | None, today: date) -> bool:
+    """按的是不是舊早報（M3-33）。
+
+    以前只要不是今天的日期就擋：藝人半夜（隔天 00:00～9 點新早報發出前）按前一天的早報，
+    明明那就是最新的一則，卻被回「這是之前的早報」，也沒記下來（2026-11-26 02:27 辰葳）。
+    現在只有已經發了更新的早報才算舊的；狀態檔沒有紀錄時，前一天的還算數。
+    """
+    if latest_day:
+        return day_code < latest_day
+    yesterday = date.fromordinal(today.toordinal() - 1)
+    return day_code < f"{yesterday:%Y%m%d}"
 
 
 def clear_queue(state: dict) -> None:

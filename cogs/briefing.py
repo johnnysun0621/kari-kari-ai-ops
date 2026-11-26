@@ -145,10 +145,10 @@ async def ack_briefing(interaction: discord.Interaction, day_code: str, message,
         else:
             await interaction.followup.send(text, ephemeral=True)
 
-    if day_code != _day_code(now.date()):
+    entry = daily_briefing.briefing_for(state, interaction.user.id)
+    if daily_briefing.briefing_is_stale(day_code, (entry or {}).get("day"), now.date()):
         await say("ℹ️ 這是之前的早報，請看最新的那一則。")
         return False
-    entry = daily_briefing.briefing_for(state, interaction.user.id)
     if not entry or entry.get("day") != day_code:
         # 狀態檔沒有這則（例如狀態遺失、或是手動補發的早報）：任務清單直接從訊息的選單讀
         entry = await _entry_from_message(interaction, day_code, message)
@@ -176,8 +176,11 @@ async def ack_briefing(interaction: discord.Interaction, day_code: str, message,
     daily_briefing.record_ack(state, task_ids, artist_page_id, day)
     entry["acked_at"] = now.isoformat()
     notification_log.persist()
-    line = task_notifications.format_reminder_ack_line(daily_briefing.ACK_STAGE, now, artist_name)
+    labels = entry.get("stage_labels") or {}
     for task_id in task_ids:
+        line = task_notifications.format_reminder_ack_line(
+            labels.get(task_id) or daily_briefing.ACK_STAGE, now, artist_name,
+        )
         try:
             await repositories.append_reminder_ack_line(task_id, line)
         except Exception:
@@ -418,11 +421,13 @@ async def send_daily_briefings(client: discord.Client, now: datetime, *, final: 
     tasks = await repositories.get_active_tasks()
     artist_map = await repositories.get_artist_map()
     queued = daily_briefing.queued_task_ids(state)
+    stages_by_task = daily_briefing.queued_stages(state)
     daily_briefing.prune_acks(state, {task.page_id for task in tasks})
     acks = state.get("briefing_acks", {})
     day = now.date()
     sent = cleared = failed = 0
     sent_per_task: dict[str, int] = {}
+    label_per_task: dict[str, str] = {}
     for artist in artist_map.values():
         if not artist.discord_user_id:
             continue
@@ -474,11 +479,14 @@ async def send_daily_briefings(client: discord.Client, now: datetime, *, final: 
             state["bundles"][bundle_id]["greeting"] = greeting
             for task_id in ids:
                 notification_log.record_message(state, task_id, uid, message.channel.id, message.id, now, bundle_id=bundle_id)
+        stage_labels = {item.task.page_id: daily_briefing.ack_stage_label(item, stages_by_task) for item in items}
+        label_per_task.update(stage_labels)
         daily_briefing.remember_briefing(state, uid, {
             "day": _day_code(day),
             "channel_id": message.channel.id,
             "message_id": message.id,
             "task_ids": [item.task.page_id for item in items],
+            "stage_labels": stage_labels,
             "artist_page_id": artist.page_id,
             "artist_name": artist.name,
             "bundle_id": bundle_id,
@@ -500,7 +508,9 @@ async def send_daily_briefings(client: discord.Client, now: datetime, *, final: 
     for task_id, count in sent_per_task.items():
         try:
             await repositories.append_reminder_ack_line(
-                task_id, task_notifications.format_reminder_sent_line(daily_briefing.ACK_STAGE, now, count),
+                task_id, task_notifications.format_reminder_sent_line(
+                    label_per_task.get(task_id) or daily_briefing.ACK_STAGE, now, count,
+                ),
             )
         except Exception:
             logger.exception("早報送出紀錄寫入失敗：%s", task_id)

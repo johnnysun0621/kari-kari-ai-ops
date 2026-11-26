@@ -202,6 +202,12 @@ def public_announcement_message(task: TaskItem) -> str:
 REMINDER_STAGE_CODES = {"5 天前": "d5", "3 天前": "d3", "1 天前": "d1", "當天": "d0"}
 _STAGE_BY_CODE = {code: stage for stage, code in REMINDER_STAGE_CODES.items()}
 REMINDER_SENT_MARK = "已發送給"
+# 每日早報寫進「提醒確認」的階段：`早報・1 天前`（M3-33）；舊資料只有「早報」兩個字。
+BRIEFING_STAGE = "早報"
+
+
+def is_briefing_stage(stage: str) -> bool:
+    return stage == BRIEFING_STAGE or stage.startswith(f"{BRIEFING_STAGE}・")
 
 
 def reminder_stage_code(stage: str) -> str | None:
@@ -257,25 +263,31 @@ def reminder_ack_summary(task: TaskItem, artist_names: list[str]) -> str:
     """給 /任務總覽 用的一行：`提醒確認：1/3 ✓（Johnny）`；沒發過提醒就回空字串。"""
     if not task.reminder_ack.strip():
         return ""
-    latest_stage = None
-    latest_day = ""
-    for line in task.reminder_ack.splitlines():
-        parts = [part.strip() for part in line.split("｜")]
-        if len(parts) == 3:
-            latest_stage, latest_day = parts[0], parts[1][:5]
-    if latest_stage is None:
+    rows = [
+        parts for parts in ([p.strip() for p in line.split("｜")] for line in task.reminder_ack.splitlines())
+        if len(parts) == 3
+    ]
+    if not rows:
         return ""
-    ack_text = task.reminder_ack
-    if latest_stage == "早報":
-        # 每日早報每天的階段名稱都是「早報」，只算最近那天的，昨天按過的不算今天看過（M3-24）
-        ack_text = "\n".join(
-            line for line in task.reminder_ack.splitlines()
-            if len(line.split("｜")) == 3 and line.split("｜")[1].strip().startswith(latest_day)
+    latest_stage, latest_day = rows[-1][0], rows[-1][1][:5]
+    if is_briefing_stage(latest_stage):
+        # 早報每天都會再發一次：只算最近一次「已發送」之後按的，昨天按過的不算今天看過（M3-24）。
+        # 不用日期切：藝人半夜才按前一天的早報（M3-33），按的時間是隔天。
+        briefing_rows = [row for row in rows if is_briefing_stage(row[0])]
+        sent_at = max(
+            (i for i, row in enumerate(briefing_rows) if row[2].startswith(REMINDER_SENT_MARK)), default=None,
         )
-        latest_stage = f"{latest_day} 早報"
-        confirmed = acknowledged_artists(ack_text, "早報")
+        if sent_at is None:
+            # 沒有送出行（舊資料）：退回只算最近那天
+            recent = [row for row in briefing_rows if row[1].startswith(latest_day)]
+            label_row = recent[0]
+        else:
+            recent = briefing_rows[sent_at + 1:]
+            label_row = briefing_rows[sent_at]
+        latest_stage = f"{label_row[1][:5]} {label_row[0]}"
+        confirmed = {row[2] for row in recent if not row[2].startswith(REMINDER_SENT_MARK)}
     else:
-        confirmed = acknowledged_artists(ack_text, latest_stage)
+        confirmed = acknowledged_artists(task.reminder_ack, latest_stage)
     ordered = [name for name in artist_names if name in confirmed]
     total = len(artist_names) or len(confirmed)
     names_text = f"（{'、'.join(ordered)}）" if ordered else ""

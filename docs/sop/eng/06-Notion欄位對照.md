@@ -3,9 +3,9 @@ title: Notion 欄位對照
 audience: eng
 order: 6
 section: 參考資料
-rules: [M7-05]
+rules: [M7-05, M3-33]
 summary: 九個資料庫中程式會讀寫的欄位、型別、誰寫、用在哪；Drive 路徑規則
-updated: 2026-11-15
+updated: 2026-11-26
 ---
 
 # Notion 欄位對照
@@ -29,7 +29,7 @@ updated: 2026-11-15
 | 重送通知 | checkbox | 營運；bot（取消勾選） | 批次重送 |
 | 提醒規則 | multi_select | 營運 | 額外提醒階段：3 天前、1 天前、當天、逾期 |
 | Discord 通知時間、Discord 收到時間 | date | bot | 派發完成、藝人收到 |
-| 提醒確認(From 藝人) | rich_text | bot | 早報送出與已讀紀錄 |
+| 提醒確認(From 藝人) | rich_text | bot | 早報送出與已讀紀錄，一行 `{階段}｜時間｜已發送給 N 人／藝人`，階段如 `早報・1 天前`（M3-33；舊資料只有 `早報`） |
 | 關聯藝人 | relation → Artists | 營運；時間池 | 派發、早報、交件對象 |
 | 相關同仁 | relation → People | 營運 | 知會、同仁早報 |
 | 審核人員 | relation → People | 營運 | 交件通知、催辦（身份類型 公司成員／老師） |
