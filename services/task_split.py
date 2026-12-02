@@ -145,8 +145,13 @@ async def process_parent(
     entries = state.setdefault("parents", {})
     entry = entries.setdefault(parent.page_id, {})
     children = await repositories.get_split_children(parent.page_id) if parent.child_task_page_ids else []
-    by_artist = {child.artist_page_ids[0]: child for child in children if child.artist_page_ids}
+    # 已封存的子任務不算數：藝人被拿掉又加回來時，要給他一份新的，不是讓他停在封存那份
+    by_artist = {
+        child.artist_page_ids[0]: child for child in children
+        if child.artist_page_ids and child.status != "已封存"
+    }
     child_statuses = {artist_id: child.status for artist_id, child in by_artist.items()}
+    first_split = not children
 
     missing = [a for a in dict.fromkeys(parent.artist_page_ids) if a not in by_artist]
     if missing:
@@ -166,9 +171,10 @@ async def process_parent(
                 parent,
                 artist_id,
                 status=status,
-                # 已經派發過的共用任務：子任務當成已派發，藝人不會再收到一張新任務卡
-                notified_at=parent.discord_notified_at,
-                acknowledged_at=parent.discord_acknowledged_at if parent.discord_notified_at else None,
+                # 第一次拆、而且共用任務已經派發過：每位藝人都收過卡了（M2-15 全部送到才寫通知時間），
+                # 子任務當成已派發，不再收一張新卡。拆完之後才加進來的藝人沒收過，要正常派發。
+                notified_at=parent.discord_notified_at if first_split else None,
+                acknowledged_at=parent.discord_acknowledged_at if first_split and parent.discord_notified_at else None,
                 revision_deadline=parent.revision_deadline if status == "需修改" else None,
             )
             for sub in mine:

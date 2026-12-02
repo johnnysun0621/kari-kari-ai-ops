@@ -13,7 +13,9 @@ TZ = config.TZ
 
 @pytest.fixture
 def split_on(monkeypatch):
-    monkeypatch.setattr(config, "TENANT", dataclasses.replace(config.TENANT, task_split_enabled=True))
+    # 名單清空：不管 .env 有沒有設 TASK_SPLIT_ONLY_TASK_IDS，測試都一樣
+    monkeypatch.setattr(config, "TENANT", dataclasses.replace(
+        config.TENANT, task_split_enabled=True, task_split_only_task_ids=()))
 
 
 def shared_task(**overrides) -> repositories.TaskItem:

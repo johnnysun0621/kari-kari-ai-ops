@@ -2166,10 +2166,12 @@ async def resolve_split_task(
     """藝人手上還有拆之前的共用任務卡時，按鈕導到他自己那份子任務。"""
     if task is None or not task.child_task_page_ids or not artist_page_id:
         return task
-    for child in await get_split_children(task.page_id):
-        if artist_page_id in child.artist_page_ids and child.status not in INACTIVE_TASK_STATUSES:
-            return child if brief else await get_task(child.page_id)
-    return task
+    mine = [c for c in await get_split_children(task.page_id) if artist_page_id in c.artist_page_ids]
+    if not mine:
+        return task
+    # 開著的優先；他那份已結案也導過去（不能落回母任務：在母任務上回報問題會把全部人的子任務一起收回）
+    mine.sort(key=lambda c: (c.status in INACTIVE_TASK_STATUSES, c.status == "已封存"))
+    return mine[0] if brief else await get_task(mine[0].page_id)
 
 
 def _date_prop(value: datetime | None, has_time: bool) -> dict:
