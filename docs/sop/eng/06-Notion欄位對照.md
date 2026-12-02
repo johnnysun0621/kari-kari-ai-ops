@@ -3,9 +3,9 @@ title: Notion 欄位對照
 audience: eng
 order: 6
 section: 參考資料
-rules: [M7-05, M3-33]
+rules: [M7-05, M3-33, M4-25]
 summary: 九個資料庫中程式會讀寫的欄位、型別、誰寫、用在哪；Drive 路徑規則
-updated: 2026-11-26
+updated: 2026-12-02
 ---
 
 # Notion 欄位對照
@@ -31,7 +31,8 @@ updated: 2026-11-26
 | Discord 通知時間、Discord 收到時間 | date | bot | 派發完成、藝人收到 |
 | 提醒確認(From 藝人) | rich_text | bot | 早報送出與已讀紀錄，一行 `{階段}｜時間｜已發送給 N 人／藝人`，階段如 `早報・1 天前`（M3-33；舊資料只有 `早報`） |
 | 關聯藝人 | relation → Artists | 營運；時間池 | 派發、早報、交件對象 |
-| 相關同仁 | relation → People | 營運 | 知會、同仁早報 |
+| 相關同仁 | relation → People | 營運 | 知會、同仁早報。共用作業拆分後只留在母任務，同仁只收一次 |
+| 母任務、子任務 | relation（自我關聯，開啟「子項目」） | bot（M4-25 拆分） | 要交件、2 位以上藝人的任務拆成每人一份子任務（`services/task_split`）。有子任務＝母任務，`repositories.hidden_from_task_flows` 讓它不進藝人端、派發、提醒、逾期、早報、`/任務總覽`；子任務內頁空白時讀母任務內頁。欄位不存在時讀成空清單，行為同以前 |
 | 審核人員 | relation → People | 營運 | 交件通知、催辦（身份類型 公司成員／老師） |
 | 負責老師 | relation → People | 時間池 | 課後提醒 |
 | 關聯專案 | relation → Projects | 營運；時間池 | Drive 專案資料夾、專案類型 |

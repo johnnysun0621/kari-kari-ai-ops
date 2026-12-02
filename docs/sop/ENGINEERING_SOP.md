@@ -304,6 +304,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | 月度時間池催填 | 每輪 | `reminders._check_monthly_pool_deadlines` | 進行中收集、藝人該月沒有時段 | 截止前 `REMIND_BEFORE_DEADLINE_HOURS`（6）小時、截止後各私訊一次；全員填完發收齊 | `collection_notice_once`；截止或收齊後移除收集 |
 | 排課 SLA | 每輪 | `_check_scheduling_sla` | 收集截止 12 小時沒比對；任務 48、72 小時沒完成 | 營運內部通知純文字 | `sent_events`；派發成功即 `mark_completed`（M1-11） |
+| 共用作業拆分 | 每輪（重送、派發前） | `reminders._split_shared_tasks` → `task_split.run_once` | `TASK_SPLIT_ENABLED=1`、任務總表有「母任務」「子任務」；`repositories.task_needs_split`：Discord 顯示、2 位以上藝人、未結案、勾是否開放提交或 `expects_submission`；已拆的母任務每輪整理 | 每位藝人建子任務（複製 `task_split.SYNC_FIELDS`，不含相關同仁、內頁）；既有交件依提交藝人改接、子任務狀態照那人最新一筆；母任務改過的欄位推給子任務；加藝人補建、移除封存；母任務的重送通知轉給子任務；母任務未派發時只通知相關同仁；子任務全結案母任務改已完成；Audit「共用作業拆分｜…」 | `.state/task_split.json` 存每份母任務上次的欄位快照，只推有變的欄位；沒有快照時只記不推。上線前用 `scripts/preview_task_split.py` 預覽 |
 | 批次重送 | 每輪（派發前） | `_check_batch_resend` | 勾 `重送通知` | 見「Notion 欄位變更觸發的流程」 | 先取消勾選；`_resent_this_round` |
 | 任務派發 | 每輪 | `_check_task_dispatch_notifications` | 見「Notion 欄位變更觸發的流程」 | 任務卡、合併通知、同仁知會、公告 | `Discord 通知時間`＋`dispatch_delivered` |
 | 課後作業通知 | 每輪 | `_check_task_assignment_notifications` | 見「Notion 欄位變更觸發的流程」 | 作業卡 | assignment state |
@@ -387,7 +388,8 @@ flowchart LR
 | Discord 通知時間、Discord 收到時間 | date | bot | 派發完成、藝人收到 |
 | 提醒確認(From 藝人) | rich_text | bot | 早報送出與已讀紀錄，一行 `{階段}｜時間｜已發送給 N 人／藝人`，階段如 `早報・1 天前`（M3-33；舊資料只有 `早報`） |
 | 關聯藝人 | relation → Artists | 營運；時間池 | 派發、早報、交件對象 |
-| 相關同仁 | relation → People | 營運 | 知會、同仁早報 |
+| 相關同仁 | relation → People | 營運 | 知會、同仁早報。共用作業拆分後只留在母任務，同仁只收一次 |
+| 母任務、子任務 | relation（自我關聯，開啟「子項目」） | bot（M4-25 拆分） | 要交件、2 位以上藝人的任務拆成每人一份子任務（`services/task_split`）。有子任務＝母任務，`repositories.hidden_from_task_flows` 讓它不進藝人端、派發、提醒、逾期、早報、`/任務總覽`；子任務內頁空白時讀母任務內頁。欄位不存在時讀成空清單，行為同以前 |
 | 審核人員 | relation → People | 營運 | 交件通知、催辦（身份類型 公司成員／老師） |
 | 負責老師 | relation → People | 時間池 | 課後提醒 |
 | 關聯專案 | relation → Projects | 營運；時間池 | Drive 專案資料夾、專案類型 |
@@ -451,6 +453,7 @@ flowchart LR
 | `APPROVAL_LEAD_DAYS` | 5 | 提前交件的天數 |
 | `REVIEW_REMINDER_AFTER_HOURS` | 24 | 待審核多久開始催；營運早報 📮 的時數 |
 | `REVIEW_DEFAULT_REVISION_DAYS` | 3 | Notion 審核沒填修改期限時補幾天 |
+| `TASK_SPLIT_ENABLED` | 0 | 1＝要交件的共用任務自動拆成每人一份子任務（M4-25）；任務總表要先有「母任務」「子任務」 |
 | `AUDIT_RETENTION_DAYS` | 90 | Audit Log 在 Notion 留幾天（M7-09）；0＝停用 |
 | `FILE_UPLOAD_WAIT_MINUTES` | 180 | 交件入口、審核後「附批改檔」按鈕的有效時間 |
 | `REMIND_BEFORE_DEADLINE_HOURS` | 6 | 時間收集截止前多久催 |
@@ -477,6 +480,7 @@ flowchart LR
 | `scheduling_sla.json` | 收集與排課流程的時效紀錄、已發事件 | 排課 SLA |
 | `task_assignment_notifications.json` | 已發過作業開放通知的任務 | 課後作業通知 |
 | `task_dispatch_notifications.json` | 舊的派發紀錄（已不作去重用） | 派發 |
+| `task_split.json` | 每份母任務上次同步時的欄位快照（M4-25），只把母任務改過的欄位推給子任務 | 共用作業拆分 |
 | `pending_drive_uploads.json` | 還沒交成功的交件資料夾（同人同任務沿用同一個 ver 夾，留 30 天，交成功就移除） | 交件 |
 | `bulletin_sync.json` | 布告 page → Discord 訊息、指紋 | 布告欄同步 |
 | `monthly_board.json` | 本月排程訊息 | 本月排程 |

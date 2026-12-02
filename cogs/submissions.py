@@ -1148,8 +1148,14 @@ def review_option_label(submission: repositories.SubmissionItem) -> str:
 
 
 def review_option_description(submission: repositories.SubmissionItem) -> str:
-    _, _, submitted_at = submission_name_parts(submission.name)
-    parts = [f"交件 {submitted_at}" if submitted_at else "", submission.submit_type or "提交", submission.status or "待審核"]
+    """藝人名字放第一個：標題太長時手機會把結尾的（藝人）截掉，共用作業又同名（M4-25）。"""
+    _, artist, submitted_at = submission_name_parts(submission.name)
+    parts = [
+        artist,
+        f"交件 {submitted_at}" if submitted_at else "",
+        submission.submit_type or "提交",
+        submission.status or "待審核",
+    ]
     return "｜".join(part for part in parts if part)[:100]
 
 

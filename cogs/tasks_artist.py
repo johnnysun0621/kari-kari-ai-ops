@@ -263,6 +263,9 @@ class TaskReceiptButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ta
         await interaction.response.defer()
         task = await repositories.get_task(self.task_id)
         artist = await repositories.find_artist_by_discord_id(interaction.user.id)
+        if artist is not None:
+            # M4-25：拆之前收到的共用任務卡，導到他自己那份子任務
+            task = await repositories.resolve_split_task(task, artist.page_id, brief=False)
         if task is None or artist is None or artist.page_id not in task.artist_page_ids:
             await interaction.followup.send("❌ 這不是分派給你的任務。", ephemeral=True)
             return
@@ -529,6 +532,9 @@ class TaskConcernModal(discord.ui.Modal, title="這筆任務哪裡不行呢？")
         await interaction.response.defer(ephemeral=True, thinking=True)
         task = await repositories.get_task(self.task_id)
         artist = await repositories.find_artist_by_discord_id(interaction.user.id)
+        if artist is not None:
+            # M4-25：拆之前收到的共用任務卡，導到他自己那份子任務
+            task = await repositories.resolve_split_task(task, artist.page_id, brief=False)
         if task is None or artist is None or artist.page_id not in task.artist_page_ids:
             await interaction.followup.send("❌ 這不是分派給你的任務。", ephemeral=True)
             return
@@ -627,6 +633,8 @@ class BundleDetailSelect(
         task_id = values[0] if values else ""
         task = await repositories.get_task(task_id) if task_id and task_id != "none" else None
         artist = await repositories.find_artist_by_discord_id(interaction.user.id)
+        if artist is not None:
+            task = await repositories.resolve_split_task(task, artist.page_id, brief=False)
         if task is None or artist is None or artist.page_id not in task.artist_page_ids:
             await interaction.followup.send("❌ 找不到這筆任務，可能已經結案。用 `/我的任務` 看最新清單。", ephemeral=True)
             return
@@ -689,6 +697,7 @@ async def receive_bundle(interaction: discord.Interaction, bundle_id: str, messa
     for task_id in task_ids:
         try:
             task = await repositories.get_task_brief(task_id)
+            task = await repositories.resolve_split_task(task, artist.page_id)
         except Exception:
             logger.exception("全部收到：讀取任務失敗：%s", task_id)
             continue

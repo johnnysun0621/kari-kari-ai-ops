@@ -289,7 +289,20 @@ async def get_task_page_body(page_id: str) -> str:
 
 async def _to_task_with_page_description(page: dict) -> "TaskItem":
     task = _to_task(page)
-    return replace(task, description=await _task_description_from_page(page))
+    description = await _task_description_from_page(page)
+    if not description and task.parent_task_page_ids:
+        # M4-25：子任務不複製內頁（圖片、附檔經 API 複製會壞），讀母任務的
+        description = await _parent_task_description(task.parent_task_page_ids[0])
+    return replace(task, description=description)
+
+
+async def _parent_task_description(parent_page_id: str) -> str:
+    try:
+        parent = await notion_api.retrieve_page(parent_page_id)
+    except NotionAPIError:
+        logger.exception("讀取母任務內頁失敗：%s", parent_page_id)
+        return ""
+    return await _task_description_from_page(parent) if parent else ""
 
 
 async def _to_tasks_with_page_descriptions(pages: list[dict]) -> list["TaskItem"]:
@@ -899,6 +912,9 @@ class TaskItem:
     needs_approval: bool = False
     # 提醒確認：Bot 逐行追加「階段｜時間｜藝人」，控方看誰確認過哪一次提醒
     reminder_ack: str = ""
+    # M4-25：共用作業拆成每位藝人一份。母任務有子任務；子任務指回母任務
+    parent_task_page_ids: list[str] = field(default_factory=list)
+    child_task_page_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1021,6 +1037,8 @@ def _to_task(page: dict) -> TaskItem:
         revision_deadline=_read_date_start(page, "修改期限"),
         needs_approval=_read_checkbox(page, TASK_NEEDS_APPROVAL_PROPERTY),
         reminder_ack=_read_rich_text(page, TASK_REMINDER_ACK_PROPERTY),
+        parent_task_page_ids=_read_relation_ids(page, TASK_PARENT_PROPERTY),
+        child_task_page_ids=_read_relation_ids(page, TASK_CHILDREN_PROPERTY),
     )
 
 
@@ -1063,6 +1081,10 @@ PROJECT_ARTIST_PROPERTY = "關聯藝人"
 # M6-05：公司同仁收通知。關聯藝人指向 Artists，同仁在 People，一個 relation 只能指向一個資料庫，
 # 所以另開這欄（relation → People）。欄位不存在時讀成空清單，不影響藝人通知。
 TASK_STAFF_PROPERTY = "相關同仁"
+# M4-25：任務總表開啟「子項目」後的兩個自我關聯欄位（Johnny 在 Notion 建，名稱照這裡）。
+# 欄位不存在時讀成空清單：沒有母任務、也沒有子任務，行為和以前一樣。
+TASK_PARENT_PROPERTY = "母任務"
+TASK_CHILDREN_PROPERTY = "子任務"
 
 
 def _task_discord_visible(page: dict) -> bool:
@@ -1402,6 +1424,7 @@ async def get_tasks_for_artist(
     return [
         task for task in tasks
         if task_applies_to_artist(task, artist_page_id, project_map)
+        and not hidden_from_task_flows(task)
     ]
 
 
@@ -1449,7 +1472,7 @@ async def get_discord_tasks_for_artist(artist_page_id: str) -> list[TaskItem]:
     pages = await _query_tasks_requiring_discord_display(
         [{"property": TASK_ARTIST_PROPERTY, "relation": {"contains": artist_page_id}}]
     )
-    return await _to_tasks_with_page_descriptions(pages)
+    return await _to_tasks_with_page_descriptions(_drop_split_pages(pages))
 
 
 async def get_active_tasks() -> list[TaskItem]:
@@ -1459,12 +1482,12 @@ async def get_active_tasks() -> list[TaskItem]:
     ]
     conditions.append({"property": "任務狀態", "select": {"is_empty": True}})
     pages = await notion_api.query_data_source(config.DS_TASKS, filter_={"or": conditions})
-    return await _to_tasks_with_page_descriptions(pages)
+    return await _to_tasks_with_page_descriptions(_drop_split_pages(pages))
 
 
 async def get_all_tasks() -> list[TaskItem]:
     pages = await notion_api.query_data_source(config.DS_TASKS)
-    return [_to_task(page) for page in pages if not page.get("archived")]
+    return [_to_task(page) for page in _drop_split_pages(pages) if not page.get("archived")]
 
 
 async def get_tasks_in_range(first: date, last: date) -> list[TaskItem]:
@@ -1478,7 +1501,7 @@ async def get_tasks_in_range(first: date, last: date) -> list[TaskItem]:
     pages = await notion_api.query_data_source(
         config.DS_TASKS, filter_={"or": [within("開始日"), within("截止日")]}
     )
-    return [_to_task(page) for page in pages if not page.get("archived")]
+    return [_to_task(page) for page in _drop_split_pages(pages) if not page.get("archived")]
 
 
 async def get_tasks_by_status(statuses: list[str]) -> list[TaskItem]:
@@ -1486,7 +1509,7 @@ async def get_tasks_by_status(statuses: list[str]) -> list[TaskItem]:
     conditions = [{"property": "任務狀態", "select": {"equals": s}} for s in statuses]
     pages = await notion_api.query_data_source(config.DS_TASKS, filter_={"or": conditions})
     return await _to_tasks_with_page_descriptions(
-        [page for page in pages if not page.get("archived")]
+        [page for page in _drop_split_pages(pages) if not page.get("archived")]
     )
 
 
@@ -1757,8 +1780,9 @@ async def get_tasks_flagged_for_resend() -> list[TaskItem] | None:
         if TASK_RESEND_PROPERTY in str(exc):
             return None
         raise
+    # 母任務的重送由拆分流程轉給每份子任務（task_split），這裡只回一般任務
     return await _to_tasks_with_page_descriptions(
-        [page for page in pages if not page.get("archived")]
+        [page for page in _drop_split_pages(pages) if not page.get("archived")]
     )
 
 
@@ -2054,6 +2078,175 @@ def is_task_submittable(task: TaskItem) -> bool:
     if task.status is None:
         return True
     return task.status in SUBMITTABLE_TASK_STATUSES
+
+
+# ---------- M4-25 共用作業拆成每位藝人一份 ----------
+#
+# 任務總表一筆任務只有一組欄位（任務狀態、收到時間、修改期限…）。4 位藝人共用一份要交件的作業時，
+# 一人交了其他人就交不了、第一個人按收到就算全部收到、一人回報問題整份被收回。所以要交件的共用任務
+# 一律拆成每位藝人一份「子任務」，母任務只留給營運看與通知相關同仁，不派給藝人、不進提醒與逾期。
+
+
+def is_split_parent(task: TaskItem) -> bool:
+    """已經拆過的母任務：底下有子任務。"""
+    return bool(task.child_task_page_ids)
+
+
+def task_needs_split(task: TaskItem) -> bool:
+    """要交件、派給 2 位以上藝人、已派發、還沒拆過的共用任務。
+
+    上課時段、行程這類不用交件的共用任務不拆（大家一起出席，本來就是一筆）。
+    功能關閉（TASK_SPLIT_ENABLED≠1）時一律不拆，行為和以前一樣。
+    """
+    if not config.get_tenant().task_split_enabled:
+        return False
+    if task.parent_task_page_ids or task.child_task_page_ids:
+        return False
+    if len(set(task.artist_page_ids)) < 2 or not task.discord_visible:
+        return False
+    if task.status in INACTIVE_TASK_STATUSES:
+        return False
+    return task.open_for_submission or expects_submission(task)
+
+
+def hidden_from_task_flows(task: TaskItem) -> bool:
+    """藝人端、派發、提醒、逾期、早報、/任務總覽 都略過的任務：母任務，以及還沒拆的共用作業
+    （同一輪會先拆，拆完派發的是子任務；不擋的話會先用共用的那份派出去）。"""
+    return is_split_parent(task) or task_needs_split(task)
+
+
+def _drop_split_pages(pages: list[dict]) -> list[dict]:
+    return [page for page in pages if not hidden_from_task_flows(_to_task(page))]
+
+
+async def task_split_supported() -> bool:
+    """任務總表有沒有「母任務」「子任務」兩個欄位。"""
+    schema = await notion_api.retrieve_data_source(config.DS_TASKS)
+    props = schema.get("properties", {})
+    return all(
+        props.get(name, {}).get("type") == "relation"
+        for name in (TASK_PARENT_PROPERTY, TASK_CHILDREN_PROPERTY)
+    )
+
+
+async def get_split_work() -> tuple[list[TaskItem], list[TaskItem], set[str]]:
+    """（要拆的共用作業, 已拆的母任務, 勾了重送通知的母任務 id）。只看未結案的；不讀內頁。"""
+    conditions: list[dict] = [
+        {"property": "任務狀態", "select": {"equals": s}} for s in sorted(ACTIVE_TASK_STATUSES)
+    ]
+    conditions.append({"property": "任務狀態", "select": {"is_empty": True}})
+    pages = await notion_api.query_data_source(config.DS_TASKS, filter_={"or": conditions})
+    pages = [page for page in pages if not page.get("archived")]
+    tasks = [_to_task(page) for page in pages]
+    resend = {page["id"] for page in pages if _read_checkbox(page, TASK_RESEND_PROPERTY)}
+    return (
+        [task for task in tasks if task_needs_split(task)],
+        [task for task in tasks if is_split_parent(task)],
+        {task.page_id for task in tasks if is_split_parent(task) and task.page_id in resend},
+    )
+
+
+async def get_split_children(parent_page_id: str) -> list[TaskItem]:
+    pages = await notion_api.query_data_source(
+        config.DS_TASKS,
+        filter_={"property": TASK_PARENT_PROPERTY, "relation": {"contains": parent_page_id}},
+    )
+    return [_to_task(page) for page in pages if not page.get("archived")]
+
+
+async def resolve_split_task(
+    task: TaskItem | None,
+    artist_page_id: str,
+    *,
+    brief: bool = True,
+) -> TaskItem | None:
+    """藝人手上還有拆之前的共用任務卡時，按鈕導到他自己那份子任務。"""
+    if task is None or not task.child_task_page_ids or not artist_page_id:
+        return task
+    for child in await get_split_children(task.page_id):
+        if artist_page_id in child.artist_page_ids and child.status not in INACTIVE_TASK_STATUSES:
+            return child if brief else await get_task(child.page_id)
+    return task
+
+
+def _date_prop(value: datetime | None, has_time: bool) -> dict:
+    if value is None:
+        return {"date": None}
+    return {"date": {"start": value.isoformat() if has_time else value.date().isoformat()}}
+
+
+# 母任務改了哪個欄位，就把那個欄位同步到每份子任務（task_split.SYNC_FIELDS 的鍵）
+def split_sync_props(parent: TaskItem, fields: list[str]) -> dict:
+    builders = {
+        "name": lambda t: {"任務名稱": _title(t.name)},
+        "task_type": lambda t: {"任務類型": {"select": {"name": t.task_type} if t.task_type else None}},
+        "course_category": lambda t: {"課程類別": {"select": {"name": t.course_category} if t.course_category else None}},
+        "start": lambda t: {"開始日": _date_prop(t.start, t.start_has_time)},
+        "end": lambda t: {"截止日": _date_prop(t.end, t.end_has_time)},
+        "submission_deadline": lambda t: {"提交期限": _date_prop(t.submission_deadline, t.submission_deadline_has_time)},
+        "needs_approval": lambda t: {TASK_NEEDS_APPROVAL_PROPERTY: _checkbox(t.needs_approval)},
+        "open_for_submission": lambda t: {"是否開放提交": _checkbox(t.open_for_submission)},
+        "reminder_rules": lambda t: {"提醒規則": {"multi_select": [{"name": r} for r in t.reminder_rules]}},
+        "project_page_ids": lambda t: {"關聯專案": _relation(t.project_page_ids)},
+        "reviewer_page_ids": lambda t: {"審核人員": _relation(t.reviewer_page_ids)},
+        "teacher_page_ids": lambda t: {"負責老師": _relation(t.teacher_page_ids)},
+        "discord_visible": lambda t: {TASK_DISCORD_DISPLAY_PROPERTY: _checkbox(t.discord_visible)},
+    }
+    props: dict = {}
+    for name in fields:
+        if name in builders:
+            props.update(builders[name](parent))
+    return props
+
+
+async def create_split_child(
+    parent: TaskItem,
+    artist_page_id: str,
+    *,
+    status: str,
+    notified_at: datetime | None = None,
+    acknowledged_at: datetime | None = None,
+    revision_deadline: datetime | None = None,
+) -> str:
+    """建一份子任務，回傳 page id。名稱和母任務一樣（Drive 資料夾照名稱找，才接得上）；
+    相關同仁不複製（同仁只在母任務收一次通知）；內頁不複製（讀母任務的）。"""
+    from services import task_split
+
+    props = split_sync_props(parent, list(task_split.SYNC_FIELDS))
+    props.update({
+        "任務狀態": _select(status),
+        TASK_ARTIST_PROPERTY: _relation([artist_page_id]),
+        TASK_PARENT_PROPERTY: _relation([parent.page_id]),
+    })
+    if notified_at is not None:
+        props["Discord 通知時間"] = _date(notified_at)
+    if acknowledged_at is not None:
+        props["Discord 收到時間"] = _date(acknowledged_at)
+    if revision_deadline is not None:
+        props["修改期限"] = _date(revision_deadline)
+    page = await notion_api.create_page(config.DS_TASKS, props)
+    return page["id"]
+
+
+async def update_task_props(page_id: str, props: dict) -> None:
+    if props:
+        await notion_api.update_page(page_id, props)
+
+
+async def get_submissions_for_task(task_page_id: str) -> list[SubmissionItem]:
+    pages = await notion_api.query_data_source(
+        config.DS_SUBMISSIONS,
+        filter_={"property": "關聯任務", "relation": {"contains": task_page_id}},
+    )
+    return [_to_submission(page) for page in pages if not page.get("archived")]
+
+
+async def relink_submission(submission_page_id: str, task_page_id: str, *, latest: bool) -> None:
+    """共用任務的交件紀錄改接到那位藝人的子任務。"""
+    await notion_api.update_page(
+        submission_page_id,
+        {"關聯任務": _relation([task_page_id]), "是否最新版": _checkbox(latest)},
+    )
 
 
 def _build_submission_props(

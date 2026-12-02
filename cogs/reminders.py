@@ -20,6 +20,7 @@ from services import (
     repositories,
     scheduling_sla,
     task_notifications,
+    task_split,
     teacher_reminder,
     time_collection,
 )
@@ -50,6 +51,8 @@ class RemindersCog(commands.Cog):
         self._task_dispatch_state = task_notifications.load_state()
         self._assignment_notification_state = task_notifications.load_assignment_state()
         self._dispatch_warning_sent: set[str] = set()
+        # M4-25：任務總表有沒有母任務／子任務欄位；None＝還沒檢查
+        self._split_supported: bool | None = None
         # 啟動時先建立掃描基準，避免啟動 Bot 的同一輪重複派送初始通知。
         self._last_unacknowledged_scan_at = datetime.now(config.get_tenant().tz)
         self.check_loop.start()
@@ -70,6 +73,8 @@ class RemindersCog(commands.Cog):
         try:
             await self._check_monthly_pool_deadlines()
             await self._check_scheduling_sla()
+            # M4-25：共用作業先拆成每人一份，派發、重送才看得到子任務（母任務不派給藝人）
+            await self._split_shared_tasks()
             # 批次重送排在派發前面：同一筆剛勾 Discord 顯示又勾重送通知時，只送一次（2026-10-22 UAT），
             # 重送送完會寫 Discord 通知時間，派發那步就會略過它
             await self._check_batch_resend()
@@ -229,6 +234,46 @@ class RemindersCog(commands.Cog):
                 time_collection.deregister_collection(collection.month, collection.deadline_ts)
 
     # ---------- P0-4 任務提醒：截止前提醒、逾期標記＋管理層升級 ----------
+
+    async def _split_shared_tasks(self) -> None:
+        """M4-25：要交件的共用任務拆成每位藝人一份（功能開關 TASK_SPLIT_ENABLED）。"""
+        if not config.get_tenant().task_split_enabled:
+            return
+        if self._split_supported is None:
+            try:
+                self._split_supported = await repositories.task_split_supported()
+            except Exception:
+                logger.exception("檢查任務總表母任務／子任務欄位失敗，下一輪再試")
+                return
+            if not self._split_supported:
+                logger.warning("TASK_SPLIT_ENABLED=1，但任務總表沒有「母任務」「子任務」關聯欄位，共用作業拆分停用")
+                admin_channel = channel_guard.ops_channel(self.bot)
+                if admin_channel:
+                    await channel_guard.try_send(
+                        admin_channel,
+                        content=ops_notice.system_title("共用作業拆分沒有啟用") + "\n"
+                        "任務總表找不到「母任務」「子任務」兩個關聯欄位（開啟「子項目」並照這個名稱命名）。"
+                        "補好後重開 bot 才會生效；在那之前共用作業照舊是一份。",
+                    )
+        if not self._split_supported:
+            return
+
+        async def notify_staff(parent: repositories.TaskItem) -> None:
+            # 母任務只通知相關同仁（藝人收的是各自的子任務）；讀完整內頁，同仁看得到任務說明
+            from dataclasses import replace
+
+            from cogs.tasks_artist import send_task_notifications
+
+            full = await repositories.get_task(parent.page_id) or parent
+            await send_task_notifications(self.bot, [replace(full, artist_page_ids=[])])
+
+        results = await task_split.run_once(notify_staff=notify_staff)
+        for result in results:
+            if result.created:
+                logger.info(
+                    "共用作業拆分：%s → %s 份子任務，改接交件 %s 筆",
+                    result.parent.name, len(result.created), len(result.relinked),
+                )
 
     async def _check_task_dispatch_notifications(self):
         """通知新建立且開啟 Discord 顯示的任務；首次啟用只建立基準。"""
