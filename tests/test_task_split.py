@@ -78,6 +78,16 @@ def test_not_split(split_on, overrides):
     assert repositories.task_needs_split(shared_task(**overrides)) is False
 
 
+def test_only_listed_tasks_split_when_allowlist_set(monkeypatch):
+    monkeypatch.setattr(config, "TENANT", dataclasses.replace(
+        config.TENANT, task_split_enabled=True, task_split_only_task_ids=("419c6f5914c2807c8d93f5c117efa559",)))
+    assert repositories.task_needs_split(shared_task(page_id="419c6f59-14c2-807c-8d93-f5c117efa559")) is True
+    # 真的共用作業不拆，也不會被藏起來
+    real = shared_task(page_id="week1")
+    assert repositories.task_needs_split(real) is False
+    assert repositories.hidden_from_task_flows(real) is False
+
+
 def test_parent_and_unsplit_shared_homework_hidden_from_flows(split_on):
     assert repositories.hidden_from_task_flows(shared_task(child_task_page_ids=["c1"])) is True
     assert repositories.hidden_from_task_flows(shared_task()) is True

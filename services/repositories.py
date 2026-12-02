@@ -2098,7 +2098,10 @@ def task_needs_split(task: TaskItem) -> bool:
     上課時段、行程這類不用交件的共用任務不拆（大家一起出席，本來就是一筆）。
     功能關閉（TASK_SPLIT_ENABLED≠1）時一律不拆，行為和以前一樣。
     """
-    if not config.get_tenant().task_split_enabled:
+    tenant = config.get_tenant()
+    if not tenant.task_split_enabled:
+        return False
+    if tenant.task_split_only_task_ids and task.page_id.replace("-", "").lower() not in tenant.task_split_only_task_ids:
         return False
     if task.parent_task_page_ids or task.child_task_page_ids:
         return False
