@@ -11,6 +11,7 @@
 - 母任務加藝人 → 補建；移除藝人 → 那份子任務改已封存（不刪除）
 - 母任務勾重送通知 → 轉給每份子任務
 - 全部子任務結案 → 母任務改已完成
+- 營運把母任務改成已取消／已封存 → 還開著的子任務跟著改；母任務再改回進行中 → 那幾份恢復原本的狀態
 - 拆之前已經交的紀錄，依提交藝人改接到各自的子任務；子任務狀態依那個人最新一筆交件決定
 
 母任務不派給藝人，也不進提醒、逾期、早報、/任務總覽（repositories.hidden_from_task_flows）。
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -114,6 +115,8 @@ class ParentResult:
     resent: bool = False
     staff_notified: bool = False
     parent_status: str | None = None
+    closed: list[str] = field(default_factory=list)                   # 跟著母任務取消／封存的藝人 id
+    restored: list[str] = field(default_factory=list)                 # 母任務改回來、恢復原狀態的藝人 id
 
 
 def load_state(path: Path = STATE_PATH) -> dict:
@@ -145,6 +148,19 @@ async def process_parent(
     entries = state.setdefault("parents", {})
     entry = entries.setdefault(parent.page_id, {})
     children = await repositories.get_split_children(parent.page_id) if parent.child_task_page_ids else []
+    # 母任務之前被取消／封存、現在改回來：跟著關掉的那幾份恢復原本的狀態（營運之後自己動過的不碰）
+    closed = entry.pop("closed", None)
+    if closed:
+        previous = closed.get("children", {})
+        for index, child in enumerate(children):
+            if child.page_id in previous and child.status in repositories.SPLIT_CASCADE_STATUSES:
+                restored_status = previous[child.page_id]
+                result.restored.extend(child.artist_page_ids[:1])
+                children[index] = replace(child, status=restored_status)
+                if not dry_run:
+                    await repositories.update_task_status(child.page_id, restored_status)
+        if dry_run:
+            entry["closed"] = closed
     # 已封存的子任務不算數：藝人被拿掉又加回來時，要給他一份新的，不是讓他停在封存那份
     by_artist = {
         child.artist_page_ids[0]: child for child in children
@@ -233,6 +249,28 @@ async def process_parent(
     return result
 
 
+async def close_children(parent: repositories.TaskItem, state: dict, *, dry_run: bool = False) -> ParentResult:
+    """營運把母任務改成已取消／已封存：還開著的子任務改成一樣的狀態，藝人那邊就停止提醒、不判逾期。
+    每次取消只做一次（記在狀態檔），之後營運自己把某份子任務改回來不會被再關掉。"""
+    result = ParentResult(parent=parent)
+    entry = state.setdefault("parents", {}).setdefault(parent.page_id, {})
+    if (entry.get("closed") or {}).get("as") == parent.status:
+        return result
+    # 先取消、又改成封存：第一次記下的原狀態要留著，母任務改回來時才恢復得了
+    previous: dict[str, str] = dict((entry.get("closed") or {}).get("children", {}))
+    for child in await repositories.get_split_children(parent.page_id):
+        if child.status in repositories.INACTIVE_TASK_STATUSES:
+            continue
+        previous[child.page_id] = child.status or "進行中"
+        result.closed.extend(child.artist_page_ids[:1])
+        if not dry_run:
+            await repositories.update_task_status(child.page_id, parent.status)
+    if not dry_run:
+        entry["closed"] = {"as": parent.status, "children": previous}
+        await _audit(result)
+    return result
+
+
 async def _audit(result: ParentResult) -> None:
     parts = []
     if result.created:
@@ -245,6 +283,10 @@ async def _audit(result: ParentResult) -> None:
         parts.append("同步 " + "、".join(result.synced))
     if result.resent:
         parts.append("重送轉給子任務")
+    if result.closed:
+        parts.append(f"母任務{result.parent.status}，子任務跟著改 {len(result.closed)} 份")
+    if result.restored:
+        parts.append(f"母任務改回來，子任務恢復 {len(result.restored)} 份")
     if not parts:
         return
     await audit.log_event(
@@ -279,6 +321,18 @@ async def run_once(
             ))
         except Exception:
             logger.exception("共用作業拆分失敗：%s（%s）", parent.name, parent.page_id)
+    try:
+        closed_parents = await repositories.get_closed_split_parents()
+    except Exception:
+        logger.exception("讀取已取消／封存的母任務失敗，下一輪再試")
+        closed_parents = []
+    for parent in closed_parents:
+        try:
+            result = await close_children(parent, state, dry_run=dry_run)
+            if result.closed:
+                results.append(result)
+        except Exception:
+            logger.exception("母任務取消後關掉子任務失敗：%s（%s）", parent.name, parent.page_id)
     if own_state and not dry_run:
         save_state(state)
     return results

@@ -1,4 +1,4 @@
-"""M4-25 QA 模擬：50 種共用任務情境，一次帶 2～10 位藝人，全部跑在記憶體裡的假 Notion 上。
+"""M4-25 QA 模擬：53 種共用任務情境，一次帶 2～10 位藝人，全部跑在記憶體裡的假 Notion 上。
 
 不是零件測試：拆分、/我的任務、/任務總覽、派發挑選、交件（record_folder_submission 用的那幾個
 repositories 函式）、審核、逾期判斷、舊卡片導向，都是正式程式碼，只把 notion_api 換成假的。
@@ -397,7 +397,7 @@ class Sim:
 
 
 # ======================================================================
-# 50 個情境
+# 53 個情境
 # ======================================================================
 
 def fresh_weekly(n: int, *, lifecycle=True) -> Callable[[Sim], None]:
@@ -749,6 +749,66 @@ def all_passed_already(s: Sim):
     s.check("母任務結案後不再處理", not s.split_round())
 
 
+def _kid_status(s: Sim, tid: str) -> dict[str, str | None]:
+    """每位藝人那份子任務目前的狀態（含已取消、已封存）。"""
+    return {c.artist_page_ids[0]: c.status for c in s.children(tid)}
+
+
+def parent_closed(status: str, n: int):
+    """營運把母任務改成已取消／已封存：還開著的子任務跟著改；已完成的不動；藝人那邊全部停。"""
+    def run(s: Sim):
+        arts = s.make_artists(n)
+        tid = s.task(f"母任務{status}（{n} 人）", arts, notified=NOW - timedelta(days=1))
+        s.prior_submission(tid, arts[0], "通過", NOW - timedelta(hours=5))
+        s.prior_submission(tid, arts[1], "待審核", NOW - timedelta(hours=3))
+        s.split_round()
+        s.set_task(tid, {"任務狀態": _sel(status)})
+        s.split_round()
+        kids = _kid_status(s, tid)
+        s.check(f"還開著的子任務跟著改{status}", all(kids[a] == status for a in arts[1:]), str(kids))
+        s.check("已完成的那份不動", kids[arts[0]] == "已完成")
+        s.check("藝人 /我的任務 畫面看不到", all(not [
+            t for group in repositories.classify_tasks_for_display(s.my_tasks(a), NOW).values()
+            for t in group if t.name.startswith("母任務")] for a in arts))
+        s.check("不再判逾期", not (s.overdue_ids(NOW + timedelta(days=10)) & {c.page_id for c in s.children(tid)}))
+        pending, _ = task_notifications.find_dispatch_tasks(s.active(), {})
+        s.check("不再派發", not ({t.page_id for t in pending} & {c.page_id for c in s.children(tid)}))
+        s.idempotent_round()
+        kid = next(c for c in s.children(tid) if c.artist_page_ids == [arts[2]])
+        s.set_task(kid.page_id, {"任務狀態": _sel("進行中")})
+        s.split_round()
+        s.check("營運之後自己打開某一份，不會被再關掉", s.get_task(kid.page_id).status == "進行中")
+    return run
+
+
+def parent_reopened(s: Sim):
+    """取消 → 改封存 → 改回進行中：跟著關掉的子任務恢復原本的狀態，之後照常運作。"""
+    arts = s.make_artists(6)
+    tid = s.task("母任務改回來（6 人）", arts, notified=NOW - timedelta(days=1))
+    s.prior_submission(tid, arts[0], "通過", NOW - timedelta(hours=6))
+    s.prior_submission(tid, arts[1], "需修改", NOW - timedelta(hours=5))
+    s.prior_submission(tid, arts[2], "待審核", NOW - timedelta(hours=4))
+    s.split_round()
+    before = _kid_status(s, tid)
+    s.set_task(tid, {"任務狀態": _sel("已取消")})
+    s.split_round()
+    s.set_task(tid, {"任務狀態": _sel("已封存")})
+    s.split_round()
+    s.check("先取消再封存：子任務維持已取消", all(
+        v == "已取消" for a, v in _kid_status(s, tid).items() if a != arts[0]))
+    s.set_task(tid, {"任務狀態": _sel("進行中")})
+    s.split_round()
+    after = _kid_status(s, tid)
+    s.check("母任務改回來：每份恢復原本的狀態", after == before, f"{before} → {after}")
+    s.check("恢復後母任務是進行中（不會因為全部結案被改成已完成）", s.get_task(tid).status == "進行中")
+    s.common_split_checks(tid, arts, dispatched=True, expected_status=before)
+    s.idempotent_round()
+    s.set_task(tid, {"截止日": _d(NOW + timedelta(days=15))})
+    s.split_round()
+    s.check("恢復後母任務改期限照樣同步（已完成那份不動）",
+            all(s.child_of(tid, a).end.date() == (NOW + timedelta(days=15)).date() for a in arts[1:]))
+
+
 SCENARIOS: list[tuple[str, Callable[[Sim], None]]] = [
     *[(f"新的周練習 {n} 人：拆分＋交件＋審核＋逾期＋結案", fresh_weekly(n)) for n in (5, 6, 7, 8, 9, 10)],
     *[(f"課程作業 {n} 人：先派發、後開放", course_homework_open_later(n)) for n in (5, 8, 10)],
@@ -778,8 +838,11 @@ SCENARIOS: list[tuple[str, Callable[[Sim], None]]] = [
     ("舊卡片：自己那份已結案（7 人）", stale_card_after_done),
     ("全員已通過的舊作業（6 人）", all_passed_already),
     ("有相關同仁、新派發（10 人）", staff_scenario(False, 10)),
+    ("母任務改已取消（8 人，1 人已完成、1 人待審核）", parent_closed("已取消", 8)),
+    ("母任務改已封存（5 人）", parent_closed("已封存", 5)),
+    ("母任務取消→封存→改回進行中（6 人）", parent_reopened),
 ]
-assert len(SCENARIOS) == 50, len(SCENARIOS)
+assert len(SCENARIOS) == 53, len(SCENARIOS)
 
 
 def make_sim(mp) -> Sim:

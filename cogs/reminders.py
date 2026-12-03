@@ -274,6 +274,11 @@ class RemindersCog(commands.Cog):
                     "共用作業拆分：%s → %s 份子任務，改接交件 %s 筆",
                     result.parent.name, len(result.created), len(result.relinked),
                 )
+            if result.closed or result.restored:
+                logger.info(
+                    "共用作業拆分：%s 母任務%s → 子任務跟著改 %s 份、恢復 %s 份",
+                    result.parent.name, result.parent.status, len(result.closed), len(result.restored),
+                )
 
     async def _check_task_dispatch_notifications(self):
         """通知新建立且開啟 Discord 顯示的任務；首次啟用只建立基準。"""

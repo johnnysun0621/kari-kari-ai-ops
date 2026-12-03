@@ -2149,6 +2149,19 @@ async def get_split_work() -> tuple[list[TaskItem], list[TaskItem], set[str]]:
     )
 
 
+# 營運把母任務改成這些狀態＝整份作業不做了：還開著的子任務跟著改（task_split.close_children）
+SPLIT_CASCADE_STATUSES = ("已取消", "已封存")
+
+
+async def get_closed_split_parents() -> list[TaskItem]:
+    """被改成已取消／已封存的母任務（有子任務的）。不讀內頁。"""
+    pages = await notion_api.query_data_source(config.DS_TASKS, filter_={"and": [
+        {"or": [{"property": "任務狀態", "select": {"equals": s}} for s in SPLIT_CASCADE_STATUSES]},
+        {"property": TASK_CHILDREN_PROPERTY, "relation": {"is_not_empty": True}},
+    ]})
+    return [_to_task(page) for page in pages if not page.get("archived")]
+
+
 async def get_split_children(parent_page_id: str) -> list[TaskItem]:
     pages = await notion_api.query_data_source(
         config.DS_TASKS,

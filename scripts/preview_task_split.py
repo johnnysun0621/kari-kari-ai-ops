@@ -54,6 +54,10 @@ async def main() -> int:
             print("   ↻ 重送通知轉給每份子任務")
         if result.staff_notified:
             print("   ✉ 通知相關同仁一次")
+        for artist_id in result.closed:
+            print(f"   ⊘ 子任務跟著母任務改成{parent.status}：{who(artist_id)}")
+        for artist_id in result.restored:
+            print(f"   ↺ 母任務改回來，恢復子任務：{who(artist_id)}")
         if result.parent_status:
             print(f"   母任務狀態：{parent.status or '空白'} → {result.parent_status}")
     print(f"\n共 {len(results)} 份。這是預覽，Notion 沒有任何改動。")
