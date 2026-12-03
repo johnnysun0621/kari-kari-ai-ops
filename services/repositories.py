@@ -2153,10 +2153,28 @@ async def get_split_work() -> tuple[list[TaskItem], list[TaskItem], set[str]]:
 SPLIT_CASCADE_STATUSES = ("已取消", "已封存")
 
 
+# 任務狀態有哪些選項（以資料源為 key，bot 重開才重讀）：select 篩選帶了不存在的選項 Notion 會回 400
+_task_status_options_cache: dict[str, frozenset[str]] = {}
+
+
+async def task_status_options() -> frozenset[str]:
+    ds = config.DS_TASKS
+    if ds not in _task_status_options_cache:
+        schema = await notion_api.retrieve_data_source(ds)
+        prop = schema.get("properties", {}).get("任務狀態", {})
+        options = (prop.get("select") or prop.get("status") or {}).get("options", [])
+        _task_status_options_cache[ds] = frozenset(o.get("name") for o in options if o.get("name"))
+    return _task_status_options_cache[ds]
+
+
 async def get_closed_split_parents() -> list[TaskItem]:
-    """被改成已取消／已封存的母任務（有子任務的）。不讀內頁。"""
+    """被改成已取消／已封存的母任務（有子任務的）。不讀內頁。
+    LURASUPA 的任務狀態沒有「已取消」（2026-12-03 實查），只查 Notion 上真的有的選項。"""
+    statuses = [s for s in SPLIT_CASCADE_STATUSES if s in await task_status_options()]
+    if not statuses:
+        return []
     pages = await notion_api.query_data_source(config.DS_TASKS, filter_={"and": [
-        {"or": [{"property": "任務狀態", "select": {"equals": s}} for s in SPLIT_CASCADE_STATUSES]},
+        {"or": [{"property": "任務狀態", "select": {"equals": s}} for s in statuses]},
         {"property": TASK_CHILDREN_PROPERTY, "relation": {"is_not_empty": True}},
     ]})
     return [_to_task(page) for page in pages if not page.get("archived")]

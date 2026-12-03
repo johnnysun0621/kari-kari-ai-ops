@@ -1,4 +1,4 @@
-"""M4-25 QA 模擬：53 種共用任務情境，一次帶 2～10 位藝人，全部跑在記憶體裡的假 Notion 上。
+"""M4-25 QA 模擬：54 種共用任務情境，一次帶 2～10 位藝人，全部跑在記憶體裡的假 Notion 上。
 
 不是零件測試：拆分、/我的任務、/任務總覽、派發挑選、交件（record_folder_submission 用的那幾個
 repositories 函式）、審核、逾期判斷、舊卡片導向，都是正式程式碼，只把 notion_api 換成假的。
@@ -58,6 +58,8 @@ class FakeNotion:
         self.reads = 0
         self.writes = 0
         self.write_log: list[tuple[str, str]] = []
+        self.status_options = ["尚未開始", "進行中", "待提交", "待審核", "需修改", "已完成", "已逾期",
+                               "已取消", "已封存", "已完成發文"]
 
     # ---------- 建資料 ----------
     def _id(self) -> str:
@@ -189,7 +191,9 @@ class FakeNotion:
     async def retrieve_data_source(self, data_source_id):
         self.reads += 1
         if data_source_id == DS["tasks"]:
-            return {"properties": {name: {"type": t} for name, t in TASK_SCHEMA.items()}}
+            props = {name: {"type": t} for name, t in TASK_SCHEMA.items()}
+            props["任務狀態"]["select"] = {"options": [{"name": n} for n in self.status_options]}
+            return {"properties": props}
         return {"properties": {}}
 
     async def retrieve_block_children(self, block_id):
@@ -397,7 +401,7 @@ class Sim:
 
 
 # ======================================================================
-# 53 個情境
+# 54 個情境
 # ======================================================================
 
 def fresh_weekly(n: int, *, lifecycle=True) -> Callable[[Sim], None]:
@@ -781,6 +785,29 @@ def parent_closed(status: str, n: int):
     return run
 
 
+def no_cancel_option(s: Sim):
+    """LURASUPA 的任務狀態沒有「已取消」：查詢不能帶它（Notion 會回 400），封存照樣連動。"""
+    s.n.status_options.remove("已取消")
+    arts = s.make_artists(5)
+    tid = s.task("沒有已取消選項（5 人）", arts, notified=NOW - timedelta(days=1))
+    s.split_round()
+    seen = []
+    real = s.n._match
+
+    def strict(page, flt):
+        if flt and "select" in flt and flt["select"].get("equals") not in (None, *s.n.status_options):
+            seen.append(flt["select"]["equals"])
+        return real(page, flt)
+    s.mp.setattr(s.n, "_match", strict)
+    s.set_task(tid, {"任務狀態": _sel("已封存")})
+    s.split_round()
+    s.check("查詢沒有帶 Notion 上不存在的選項", not seen, str(seen))
+    s.check("母任務封存→子任務跟著封存", all(v == "已封存" for v in _kid_status(s, tid).values()))
+    s.set_task(tid, {"任務狀態": _sel("進行中")})
+    s.split_round()
+    s.check("改回進行中→恢復", all(v == "進行中" for v in _kid_status(s, tid).values()), str(_kid_status(s, tid)))
+
+
 def parent_reopened(s: Sim):
     """取消 → 改封存 → 改回進行中：跟著關掉的子任務恢復原本的狀態，之後照常運作。"""
     arts = s.make_artists(6)
@@ -841,8 +868,9 @@ SCENARIOS: list[tuple[str, Callable[[Sim], None]]] = [
     ("母任務改已取消（8 人，1 人已完成、1 人待審核）", parent_closed("已取消", 8)),
     ("母任務改已封存（5 人）", parent_closed("已封存", 5)),
     ("母任務取消→封存→改回進行中（6 人）", parent_reopened),
+    ("任務狀態沒有「已取消」選項（5 人，正式環境）", no_cancel_option),
 ]
-assert len(SCENARIOS) == 53, len(SCENARIOS)
+assert len(SCENARIOS) == 54, len(SCENARIOS)
 
 
 def make_sim(mp) -> Sim:
@@ -862,6 +890,7 @@ def make_sim(mp) -> Sim:
         return None
     mp.setattr(audit, "log_event", no_audit)
     repositories._task_description_cache.clear()
+    repositories._task_status_options_cache.clear()
     if hasattr(repositories, "_impact_context_cache"):
         repositories._impact_context_cache.clear()
     sim = Sim(fake)
