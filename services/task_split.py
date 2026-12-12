@@ -98,6 +98,19 @@ def child_status_for(parent: repositories.TaskItem, latest: repositories.Submiss
     return "進行中"
 
 
+async def _acknowledged_artists(parent: repositories.TaskItem) -> set[str]:
+    """共用任務上真的按過「收到任務」的藝人（看 Audit Log 的 Discord User ID）。
+    查不到紀錄的人（例如紀錄已超過保留天數）當成還沒收到：寧可多問一次，不要誤記成已收到。"""
+    discord_ids = await audit.successful_event_discord_ids(f"藝人收到任務｜{parent.name}", parent.url)
+    if not discord_ids:
+        return set()
+    artists = await repositories.get_artist_map()
+    return {
+        artist_id for artist_id in parent.artist_page_ids
+        if artist_id in artists and artists[artist_id].discord_user_id in discord_ids
+    }
+
+
 def summary_status(child_statuses: list[str | None]) -> str:
     """母任務：子任務全部結案＝已完成，否則進行中。"""
     if child_statuses and all(s in repositories.INACTIVE_TASK_STATUSES for s in child_statuses):
@@ -170,33 +183,51 @@ async def process_parent(
     first_split = not children
 
     missing = [a for a in dict.fromkeys(parent.artist_page_ids) if a not in by_artist]
-    if missing:
-        submissions = await repositories.get_submissions_for_task(parent.page_id)
-        latest = latest_by_artist(submissions)
-        for artist_id in missing:
-            status = child_status_for(parent, latest.get(artist_id))
-            result.created.append((artist_id, status))
-            child_statuses[artist_id] = status
-            mine = [s for s in submissions if artist_id in s.artist_page_ids]
-            newest = latest.get(artist_id)
-            for sub in mine:
-                result.relinked.append((sub.name, artist_id))
-            if dry_run:
-                continue
-            child_id = await repositories.create_split_child(
-                parent,
-                artist_id,
-                status=status,
-                # 第一次拆、而且共用任務已經派發過：每位藝人都收過卡了（M2-15 全部送到才寫通知時間），
-                # 子任務當成已派發，不再收一張新卡。拆完之後才加進來的藝人沒收過，要正常派發。
-                notified_at=parent.discord_notified_at if first_split else None,
-                acknowledged_at=parent.discord_acknowledged_at if first_split and parent.discord_notified_at else None,
-                revision_deadline=parent.revision_deadline if status == "需修改" else None,
-            )
-            for sub in mine:
-                await repositories.relink_submission(
-                    sub.page_id, child_id, latest=newest is not None and sub.page_id == newest.page_id
-                )
+    # 每輪都讀還接在母任務上的交件：建子任務時用來決定狀態，也把上一輪沒搬成功的補搬過去
+    # （2026-12-12 QA：搬到一半 Notion 失敗，子任務已經建了，之後就再也不搬）
+    submissions = await repositories.get_submissions_for_task(parent.page_id)
+    latest = latest_by_artist(submissions)
+    # 共用任務上的「Discord 收到時間」只有一格，不知道是誰按的；查操作紀錄，只有真的按過的人算收到
+    # （2026-12-12 QA：一人按收到，拆完四份都變已收到）
+    acked = (
+        await _acknowledged_artists(parent)
+        if missing and first_split and parent.discord_notified_at and parent.discord_acknowledged_at
+        else set()
+    )
+    child_ids = {artist_id: child.page_id for artist_id, child in by_artist.items()}
+    for artist_id in missing:
+        status = child_status_for(parent, latest.get(artist_id))
+        result.created.append((artist_id, status))
+        child_statuses[artist_id] = status
+        if dry_run:
+            child_ids[artist_id] = ""
+            continue
+        child_ids[artist_id] = await repositories.create_split_child(
+            parent,
+            artist_id,
+            status=status,
+            # 第一次拆、而且共用任務已經派發過：每位藝人都收過卡了（M2-15 全部送到才寫通知時間），
+            # 子任務當成已派發，不再收一張新卡。拆完之後才加進來的藝人沒收過，要正常派發。
+            notified_at=parent.discord_notified_at if first_split else None,
+            acknowledged_at=parent.discord_acknowledged_at if artist_id in acked else None,
+            revision_deadline=parent.revision_deadline if status == "需修改" else None,
+        )
+
+    child_has_own: dict[str, bool] = {}
+    for sub in submissions:
+        artist_id = next((a for a in sub.artist_page_ids if a in child_ids), None)
+        if artist_id is None:
+            continue  # 這位藝人已經不在母任務（子任務封存了），交件留在母任務
+        newest = latest.get(artist_id)
+        is_latest = newest is not None and sub.page_id == newest.page_id
+        if is_latest and artist_id not in missing and not dry_run:
+            # 補搬：他那份子任務可能已經有拆完之後交的新版本，那份才是最新版
+            if artist_id not in child_has_own:
+                child_has_own[artist_id] = bool(await repositories.get_submissions_for_task(child_ids[artist_id]))
+            is_latest = not child_has_own[artist_id]
+        result.relinked.append((sub.name, artist_id))
+        if not dry_run:
+            await repositories.relink_submission(sub.page_id, child_ids[artist_id], latest=is_latest)
 
     removed = [
         (artist_id, child) for artist_id, child in by_artist.items()

@@ -156,7 +156,7 @@ class FakeNotion:
             return list(self.children)
 
         async def get_submissions_for_task(task_id):
-            return list(self.submissions)
+            return [s for s in self.submissions if task_id in s.task_page_ids]
 
         async def create_split_child(parent, artist_id, **kwargs):
             self.created.append((artist_id, kwargs))

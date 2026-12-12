@@ -290,7 +290,8 @@ class TaskReceiptButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ta
 
         received_at = datetime.now(config.get_tenant().tz)
         try:
-            stored_in_notion = await repositories.acknowledge_task(self.task_id, received_at)
+            # M4-25：寫進他自己那份子任務（task 已導過），不是卡片上原本的共用任務
+            stored_in_notion = await repositories.acknowledge_task(task.page_id, received_at)
             await audit.log_event(
                 event_name=f"藝人收到任務｜{task.name}",
                 action_type="更新",
@@ -351,6 +352,9 @@ class ReminderAckButton(
         stage = task_notifications.reminder_stage_from_code(self.stage_code)
         task = await repositories.get_task(self.task_id)
         artist = await repositories.find_artist_by_discord_id(interaction.user.id)
+        if artist is not None:
+            # M4-25：拆之前收到的共用任務提醒，確認紀錄寫到他自己那份子任務
+            task = await repositories.resolve_split_task(task, artist.page_id, brief=False)
         if (
             stage is None
             or task is None
@@ -560,9 +564,10 @@ class TaskConcernModal(discord.ui.Modal, title="這筆任務哪裡不行呢？")
         try:
             # 先保存原因，再將任務退回未發布狀態供控方調整。
             # 已逾期的不退回（2026-10-23）：保留逾期紀錄，控方決定延期或結案
-            await repositories.append_task_feedback(self.task_id, entry)
+            # M4-25：只退回他自己那份子任務；寫到共用的母任務會讓其他人的子任務跟著收回
+            await repositories.append_task_feedback(task.page_id, entry)
             if not keep:
-                await repositories.return_task_after_artist_concern(self.task_id)
+                await repositories.return_task_after_artist_concern(task.page_id)
             await audit.log_event(
                 event_name=f"藝人回報任務問題｜{task.name}",
                 action_type="更新",
@@ -708,7 +713,7 @@ async def receive_bundle(interaction: discord.Interaction, bundle_id: str, messa
             continue
         if task_notifications.can_acknowledge(task):
             try:
-                stored = await repositories.acknowledge_task(task_id, now)
+                stored = await repositories.acknowledge_task(task.page_id, now)  # M4-25：寫進他那份子任務
                 await audit.log_event(
                     event_name=f"藝人收到任務｜{task.name}", action_type="更新", operator=artist.name,
                     discord_user_id=str(interaction.user.id), target_db="Tasks", target_url=task.url,

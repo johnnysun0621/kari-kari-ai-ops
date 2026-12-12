@@ -48,6 +48,27 @@ async def log_event(
         logger.exception("Audit Log 寫入失敗（不阻斷主流程）: %s", event_name)
 
 
+async def successful_event_discord_ids(event_name: str, target_url: str) -> set[str]:
+    """這個事件成功過的 Discord User ID（例如誰在共用任務上按過「收到任務」，M4-25）。"""
+    if not target_url:
+        return set()
+    pages = await notion_api.query_data_source(
+        config.DS_AUDIT_LOG,
+        filter_={"and": [
+            {"property": "事件名稱", "title": {"equals": event_name}},
+            {"property": "目標頁面 URL", "url": {"equals": target_url}},
+            {"property": "結果", "select": {"equals": "成功"}},
+        ]},
+    )
+    ids: set[str] = set()
+    for page in pages:
+        prop = page.get("properties", {}).get("Discord User ID", {})
+        text = "".join(part.get("plain_text", "") for part in prop.get("rich_text") or []).strip()
+        if text:
+            ids.add(text)
+    return ids
+
+
 async def has_successful_event(event_name: str, target_url: str) -> bool:
     """跨重啟檢查重要操作是否已完成；查詢失敗交由呼叫端決定是否中止。"""
     if not target_url:
