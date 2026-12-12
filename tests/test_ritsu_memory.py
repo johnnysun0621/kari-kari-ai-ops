@@ -164,9 +164,14 @@ def test_還沒記得什麼_老實說(monkeypatch):
 
 def test_忘掉_清掉並改回本名(monkeypatch):
     cog = make_cog(monkeypatch)
+    convo = cog._chat.get(11, datetime.now(TZ).date())
+    convo.add("artist", "舊對話")
+    cog._memory_by_user = {"11": {"task_ids": ["old"]}, "12": {}}
+    monkeypatch.setattr(cog, "_save_memory_state", lambda: None)
     ritsu_memory.set_nickname(artist(), "喵喵")
     answer = asyncio.run(cog._memory_answer(SimpleNamespace(id=11), "忘掉"))
     assert "清掉" in answer and "辰葳同學" in answer
+    assert not convo.turns and cog._memory_by_user == {"12": {}}
     assert not ritsu_memory.has_memory("a1")
 
 
@@ -176,6 +181,36 @@ def test_一般問題不攔(monkeypatch):
 
 
 # ---------- 每天半夜整理 ----------
+
+def test_nightly_summary_respects_clear_before_and_during_summary(monkeypatch):
+    from datetime import timedelta
+
+    cog = make_cog(monkeypatch)
+    ritsu_memory.clear("a1")
+    ritsu_memory.reset_for_tests()
+    cutoff = ritsu_memory.cleared_at("a1")
+    now = cutoff.astimezone(TZ).replace(hour=23, minute=59, second=59) + timedelta(seconds=1)
+    now = now.replace(hour=3)
+    ritsu_memory.set_meta("summary_until", (cutoff - timedelta(hours=1)).isoformat())
+    seen = []
+
+    async def turns(since, until, *, only_user=None):
+        if only_user is not None:
+            assert only_user == "11" and since == cutoff
+            return {"11": [("artist", "新內容")]}
+        return {"11": [("artist", "舊內容")]}
+
+    async def summarize(old, transcript, **kw):
+        seen.append(transcript)
+        ritsu_memory.clear("a1")
+        return ["不應存回"]
+
+    cog._thread_turns = turns
+    monkeypatch.setattr(ritsu_memory, "summarize", summarize)
+    asyncio.run(cog._run_nightly_memory(now))
+    assert seen == ["藝人：新內容"]
+    assert not ritsu_memory.has_memory("a1")
+
 
 def test_半夜整理_有新對話的才整理_一天一次(monkeypatch):
     cog = make_cog(monkeypatch)

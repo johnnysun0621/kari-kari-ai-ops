@@ -72,7 +72,7 @@ updated: 2026-12-02
 ## Drive 路徑（`services/drive_archive.py`）
 
 1. Tasks `Google Drive Folder` 有值 → 直接用
-2. 否則 Artists `Google Drive 資料夾` → `{專案名稱或未分專案}/{YYYY.MM.DD_任務名稱}`
+2. 否則 Artists `Google Drive 資料夾` → `{專案名稱或未分專案}/{任務名稱}`
 3. 否則 `GOOGLE_DRIVE_ROOT_FOLDER_ID/{藝人名}/…`（不寫回 Artists）
 
-交件夾 `{任務名稱}_{YYYY.MM.DD}_ver.N`；批改檔 `老師回饋/老師回饋_{YYYY.MM.DD}_ver.N`。名稱非法字元換 `_`，截 70 字；找或建依名稱比對。**程式不設定任何分享權限。**
+首交直接放作業夾；補交從 `ver.2` 起，接續舊版編號，舊夾不搬不改名；批改檔 `老師回饋/老師回饋_{YYYY.MM.DD}_ver.N`。名稱非法字元換 `_`，截 70 字；新作業夾用 Drive appProperties.ritsuTask 區分同名任務。**程式不設定任何分享權限。**

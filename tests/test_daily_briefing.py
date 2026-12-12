@@ -231,6 +231,11 @@ def send_env(monkeypatch):
     tasks = [task("late", "已逾期"), task("soon")]
     lines = []
 
+    async def brief(tid):
+        return next(t for t in tasks if t.page_id == tid)
+
+    monkeypatch.setattr(repositories, "get_task_brief", brief)
+
     async def get_active_tasks():
         return tasks
 
@@ -570,6 +575,19 @@ def reported_env(send_env, monkeypatch):
                                   response=SimpleNamespace(defer=defer))
     text = "☀️ **10/20（二）今天的任務提醒**\n\n🔴 已逾期（1）\n・任務late｜截止 10/19\n\n⏰ 快到期（1）\n・任務soon｜截止 10/25"
     return SimpleNamespace(state=state, interaction=interaction, message=BriefMessage(text), lines=send_env.lines)
+
+
+def test_old_briefing_reports_original_but_acknowledges_child(reported_env, send_env, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    env = reported_env
+    late = dataclasses.replace(task("late-child"), parent_task_page_ids=["late"])
+    soon = dataclasses.replace(task("soon-child"), parent_task_page_ids=["soon"])
+    send_env.tasks[1] = dataclasses.replace(task("soon"), child_task_page_ids=["soon-child"])
+    monkeypatch.setattr(repositories, "get_split_children", AsyncMock(return_value=[soon]))
+    assert asyncio.run(briefing.mark_reported(env.interaction, env.message, late)) == 1
+    asyncio.run(briefing.ack_briefing(env.interaction, "20261020", env.message, edit_via_response=False))
+    assert [page for page, _ in env.lines] == ["soon-child"]
 
 
 def test_早報回報一筆_那行劃掉_其他照舊(reported_env):

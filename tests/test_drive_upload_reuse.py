@@ -7,6 +7,7 @@
 import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -20,7 +21,7 @@ NOW = datetime(2026, 10, 18, 11, 0, tzinfo=config.TZ)
 def make_task(page_id="t1"):
     return repositories.TaskItem(
         page_id=page_id, name="提供稿件", status="待提交", task_type=None,
-        artist_page_ids=["a1"], project_page_ids=["p1"],
+        artist_page_ids=["a1"], project_page_ids=["p1"], discord_visible=True, open_for_submission=True,
         end=datetime(2026, 10, 31, tzinfo=config.TZ),
     )
 
@@ -54,17 +55,17 @@ def env(monkeypatch, tmp_path):
     async def find_artist(_uid):
         return ARTIST
 
-    async def resolve(task, artist, now):
-        return ("Zone", ["專案", "任務"]), ""
+    async def brief(tid):
+        return make_task(tid)
 
-    async def next_version(*, base_folder_id, parent_path, item_name, created_at):
+    async def prepare(task, artist, now):
         n = len(created) + 1
         created.append(f"ver.{n}")
-        return {"webViewLink": f"https://drive.google.com/drive/folders/V{n}"}, [*parent_path, f"ver.{n}"]
+        return {"id": f"V{n}", "webViewLink": f"https://drive.google.com/drive/folders/V{n}"}
 
     monkeypatch.setattr(repositories, "find_artist_by_discord_id", find_artist)
-    monkeypatch.setattr(submissions, "_resolve_submission_target", resolve)
-    monkeypatch.setattr(submissions, "_ensure_next_version_folder", next_version)
+    monkeypatch.setattr(repositories, "get_task_brief", brief)
+    monkeypatch.setattr(submissions, "prepare_submission_folder", prepare)
     monkeypatch.setattr(drive_api, "is_configured", lambda: True)
     clock = {"now": NOW}
 
@@ -76,6 +77,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(submissions, "datetime", FakeDatetime)
     cog = submissions.SubmissionsCog.__new__(submissions.SubmissionsCog)
     cog.pending_file_submissions = {}
+    cog._opening_upload = set()
     return SimpleNamespace(cog=cog, created=created, clock=clock, state_path=state_path)
 
 
@@ -83,6 +85,109 @@ def enter(env, task, user_id=1):
     interaction = FakeInteraction(user_id)
     asyncio.run(env.cog.start_file_upload_wait(interaction, task))
     return interaction
+
+
+def test_assignment_button_resubmits_but_rechecks_closed_and_owner(env, monkeypatch):
+    import discord
+    task = make_task()
+    task.status = "待審核"
+    task.latest_submission_url = "first"
+    monkeypatch.setattr(repositories, "get_task_brief", AsyncMock(return_value=task))
+    click = FakeInteraction()
+    click.client = SimpleNamespace(get_cog=lambda name: env.cog)
+
+    async def run():
+        view = discord.ui.View()
+        submissions.TaskUploadButton.add_if_open(view, task)
+        button, = view.children
+        await button.callback(click)
+        assert "只審最新版" in click.sent[-1]
+        task.status = "已完成"
+        await button.callback(click)
+        assert "結案" in click.sent[-1]
+        task.artist_page_ids = ["other"]
+        await button.callback(click)
+        assert "不在你的清單" in click.sent[-1]
+        submissions.TaskUploadButton.add_if_open(view, task)
+        assert len(view.children) == 1
+
+    asyncio.run(run())
+
+
+def test_task_button_to_verified_folder_and_review(env, monkeypatch):
+    from services import audit
+    click = FakeInteraction()
+    click.client = SimpleNamespace(get_cog=lambda name: env.cog)
+    task = make_task()
+    monkeypatch.setattr(repositories, "get_task_brief", AsyncMock(return_value=task))
+    monkeypatch.setattr(drive_api, "list_recent_files", AsyncMock(return_value=[{"id": "song", "name": "song.wav"}]))
+    monkeypatch.setattr(repositories, "create_submission", AsyncMock(return_value={"id": "new", "url": "new-url"}))
+    status, retire, notify = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(repositories, "set_task_under_review", status)
+    monkeypatch.setattr(repositories, "mark_previous_submissions_not_latest", retire)
+    monkeypatch.setattr(audit, "log_event", AsyncMock())
+    monkeypatch.setattr(submissions, "notify_submission_reviewers", notify)
+
+    async def run():
+        await submissions.TaskUploadButton(task.page_id).callback(click)
+        folder = env.cog.pending_file_submissions[1].folder_url
+        await env.cog.complete_drive_folder_submission(click, task.page_id, folder)
+
+    asyncio.run(run())
+    status.assert_awaited_once_with(task.page_id, "new-url")
+    retire.assert_awaited_once_with(task.page_id, keep_id="new")
+    notify.assert_awaited_once()
+    assert "待審核" in click.sent[-1] and not env.cog.pending_file_submissions
+
+
+def test_new_submission_creation_failure_leaves_previous_latest(env, monkeypatch):
+    retire = AsyncMock()
+    monkeypatch.setattr(repositories, "mark_previous_submissions_not_latest", retire)
+    monkeypatch.setattr(repositories, "create_submission", AsyncMock(side_effect=RuntimeError("offline")))
+    with pytest.raises(RuntimeError, match="offline"):
+        asyncio.run(submissions.record_folder_submission(
+            None, make_task(), ARTIST, [{"name": "song"}], "folder", discord_user_id=1,
+        ))
+    retire.assert_not_awaited()
+
+
+def test_old_button_cannot_submit_another_folder(env):
+    enter(env, make_task("one"))
+    old = env.cog.pending_file_submissions[1]
+    enter(env, make_task("two"))
+    click = FakeInteraction()
+    asyncio.run(env.cog.complete_drive_folder_submission(click, "one", old.folder_url))
+    assert "舊的交件入口" in click.sent[0]
+    assert env.cog.pending_file_submissions[1].task.page_id == "two"
+
+
+@pytest.mark.parametrize("visible", [False, True])
+def test_verify_rechecks_task_and_rejects_double_click(env, monkeypatch, visible):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    enter(env, make_task())
+    pending = env.cog.pending_file_submissions[1]
+    pending.folder_url = "https://drive.google.com/drive/folders/abcdefghijklmnopqrstuvw"
+    current = replace(pending.task, discord_visible=visible, open_for_submission=True)
+    monkeypatch.setattr(repositories, "get_task_brief", AsyncMock(return_value=current))
+    record = AsyncMock(return_value={"names": "a", "count": 1})
+    monkeypatch.setattr(submissions, "record_folder_submission", record)
+    click = FakeInteraction()
+    click.client = None
+
+    async def list_files(*args):
+        await asyncio.sleep(0)
+        return [{"name": "a"}]
+
+    async def run():
+        await asyncio.gather(*(env.cog.complete_drive_folder_submission(click, "t1", pending.folder_url)
+                               for _ in range(2)))
+
+    monkeypatch.setattr(drive_api, "list_recent_files", list_files)
+    asyncio.run(run())
+    assert record.await_count == int(visible)
+    assert any("正在確認" in line for line in click.sent)
 
 
 def test_重新進入同一任務沿用同一個資料夾(env):

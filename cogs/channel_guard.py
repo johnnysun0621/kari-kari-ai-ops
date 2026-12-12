@@ -123,6 +123,13 @@ async def ensure_ai_channel(interaction: discord.Interaction) -> bool:
     return False
 
 
+async def ensure_admin_task_channel(interaction: discord.Interaction) -> bool:
+    """只有已通過身分檢查的任務總覽、審核提交可多用任務入口。"""
+    if config.TASK_CHANNEL_ID and is_task_channel(interaction.channel_id):
+        return True
+    return await ensure_admin_channel(interaction)
+
+
 async def ensure_admin_channel(interaction: discord.Interaction) -> bool:
     if is_admin_channel(interaction.channel_id):
         return True

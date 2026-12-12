@@ -37,7 +37,8 @@ def panel_text() -> str:
         "大家好，我是小律！在這裡可以問小律**你自己任務的細節**：\n"
         "・這週／下週有什麼任務、還有哪些沒交\n"
         "・某個任務要做什麼、要交什麼形式、什麼時候截止\n\n"
-        "👉 按下方「💬 開始問小律」，小律會幫你開一個**只有你和公司管理員看得到**的討論串，在裡面直接打字問就好。\n\n"
+        "👉 按「💬 開始問小律」，進入**只有你和公司管理員看得到**的討論串，直接打字問。\n"
+        "討論串收起來了？再按一次就能回到原本的對話。查任務或交作業請到任務查詢入口用 `/我的任務`。\n\n"
         "📤 **要交作業、按「收到任務」，不是在這裡喔**\n"
         f"請到 {_submit_channel()} 打 `/我的任務`。小律在這裡只能幫你查，不能幫你交。\n\n"
         "⚠️ 請不要直接在這個頻道打字，這裡大家都看得到。"
@@ -291,13 +292,15 @@ class CourseQACog(commands.Cog):
     async def before_memory_loop(self):
         await self.bot.wait_until_ready()
 
-    async def _thread_turns(self, since: datetime, until: datetime) -> dict[str, list[tuple[str, str]]]:
+    async def _thread_turns(self, since: datetime, until: datetime, *, only_user: str | None = None) -> dict[str, list[tuple[str, str]]]:
         """每位藝人私人討論串在這段時間的對話：{Discord user id: [(artist|ritsu, 文字)]}。
 
         對話只在 Discord（小律不另外存原文），所以從討論串讀；bot 重開過也讀得到。
         """
         result: dict[str, list[tuple[str, str]]] = {}
         for user_id, thread_id in list(self._thread_by_user.items()):
+            if only_user is not None and user_id != only_user:
+                continue
             thread = self.bot.get_channel(thread_id)
             if thread is None:
                 try:
@@ -333,11 +336,18 @@ class CourseQACog(commands.Cog):
             artist = await repositories.find_artist_by_discord_id(user_id)
             if artist is None or not can_artist_use_ai(artist):
                 continue
+            cutoff = ritsu_memory.cleared_at(artist.page_id)
+            if cutoff and cutoff > since:
+                if cutoff >= now:
+                    continue
+                turns = (await self._thread_turns(cutoff, now, only_user=user_id)).get(user_id)
+                if not turns:
+                    continue
             transcript = "\n".join(f"{'藝人' if role == 'artist' else '小律'}：{text}" for role, text in turns)
             notes = await ritsu_memory.summarize(
                 ritsu_memory.get(artist.page_id).get("notes") or [], transcript, state=state, now=now,
             )
-            if notes is not None:
+            if notes is not None and ritsu_memory.cleared_at(artist.page_id) == cutoff:
                 ritsu_memory.set_notes(artist, notes, now)
         notification_log.persist()
         ritsu_memory.set_meta("summary_until", now.isoformat())
@@ -570,6 +580,9 @@ class CourseQACog(commands.Cog):
         now = datetime.now(config.get_tenant().tz)
         if forget:
             ritsu_memory.clear(artist.page_id)
+            self._chat.get(user.id, now.date()).turns.clear()
+            if getattr(self, "_memory_by_user", {}).pop(str(user.id), None) is not None:
+                self._save_memory_state()
             call = ritsu_voice.call_name(artist.name)
             return (
                 f"🤖 **小律**\n\n好，小律已經把記得的都清掉了。之後會叫你{call}同學，"

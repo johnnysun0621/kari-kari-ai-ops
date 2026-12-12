@@ -208,6 +208,14 @@ def bundle_for(state: dict, bundle_id: str) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
+def message_task_id(task: TaskItem, entry: dict) -> str:
+    """訊息沿用送出時的選單 ID；Notion 寫入才使用個人子任務 ID。"""
+    ids = entry.get("task_ids") or []
+    if task.page_id in ids:
+        return task.page_id
+    return next((pid for pid in task.parent_task_page_ids if pid in ids), task.page_id)
+
+
 def mark_reported(state: dict, bundle_id: str, task_id: str) -> dict | None:
     """這筆在合併訊息裡回報了問題：記下來，之後重畫訊息時劃掉它（M3-28）。"""
     entry = bundle_for(state, bundle_id)

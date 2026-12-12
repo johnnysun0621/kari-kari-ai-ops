@@ -124,7 +124,7 @@ def select_tasks(
     for task in tasks:
         if task.status in repositories.INACTIVE_TASK_STATUSES:
             continue
-        if pending_only and not repositories.is_task_submittable(task):
+        if pending_only and (task.status == "待審核" or not repositories.is_task_submittable(task)):
             continue
         if date_range is not None and not any(
             date_range.start <= day <= date_range.end for day in _task_dates(task)
@@ -285,7 +285,7 @@ def build_task_context(
         lines.append(f"開始：{start}")
     lines.append(f"期限：{deadline_text}（今天是 {now:%Y-%m-%d}）")
     if repositories.is_task_submittable(task):
-        lines.append("可以交件：是（用 /我的任務 → 提交任務，上傳到公司 Drive）")
+        lines.append(("已交件，可補交新版" if task.status == "待審核" else "可以交件：是") + "（用 /我的任務 → 提交任務，上傳到公司 Drive）")
     if task.course_category:
         lines.append(f"課程類別：{task.course_category}")
     if teacher_names:
@@ -315,7 +315,7 @@ def task_detail_text(task: repositories.TaskItem, *, deadline_text: str, body: s
             start_text += task.start.strftime(" %H:%M")
         info.insert(2, f"・開始：{start_text}")
     if repositories.is_task_submittable(task):
-        info.append("・可以交件：用 `/我的任務` → 提交任務")
+        info.append(("・已交件，可補交新版" if task.status == "待審核" else "・可以交件") + "：用 `/我的任務` → 提交任務")
     return (
         f"📌 **{strip_notion_links(task.name)}**\n"
         + "\n".join(info)

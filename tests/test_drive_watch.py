@@ -81,7 +81,7 @@ def test_還在上傳或太舊的不問_處理過的不重問():
 
 def task(page_id, name, end, status="進行中"):
     return repositories.TaskItem(page_id=page_id, name=name, status=status, task_type=None,
-                                 artist_page_ids=["a1"], open_for_submission=True, end=end)
+                                 artist_page_ids=["a1"], open_for_submission=True, discord_visible=True, end=end)
 
 
 def test_推薦順序_關鍵字優先_再看期限():
@@ -92,7 +92,8 @@ def test_推薦順序_關鍵字優先_再看期限():
         task("done", "已經交過的 week1", datetime(2026, 11, 1, tzinfo=TZ), status="待審核"),
     ]
     ordered = [t.page_id for t in stray_uploads.suggest_tasks(tasks, "2026-11-09T11:29:00Z", hint="週練習week6")]
-    assert ordered == ["w2", "w3", "y2k"], "待審核的不能再交"
+    assert ordered == ["w2", "w3", "y2k", "done"], "已交的可補交，排最後"
+
 
 
 def test_一天兩輪():
@@ -117,11 +118,8 @@ def env(monkeypatch):
     async def get_task(task_id):
         return task("w2", "11/8（日）week2 聽力", datetime(2026, 11, 9, tzinfo=TZ), status="已逾期")
 
-    async def resolve(t, a, now):
-        return ("zone", ["方晨 2611 週練習", "2026.11.09_11/8 week2"]), ""
-
-    async def next_version(**kw):
-        return {"id": "ver9", "name": "11/8 week2_2026.11.11_ver.1", "webViewLink": "https://drive/ver9"}, ["…"]
+    async def prepare(*args):
+        return {"id": "ver9", "webViewLink": "https://drive/ver9"}
 
     async def move(item_id, parent):
         calls.moved.append((item_id, parent))
@@ -138,8 +136,7 @@ def env(monkeypatch):
 
     monkeypatch.setattr(repositories, "find_artist_by_discord_id", find_artist)
     monkeypatch.setattr(repositories, "get_task", get_task)
-    monkeypatch.setattr(submissions, "_resolve_submission_target", resolve)
-    monkeypatch.setattr(submissions, "_ensure_next_version_folder", next_version)
+    monkeypatch.setattr(submissions, "prepare_submission_folder", prepare)
     monkeypatch.setattr(submissions, "record_folder_submission", record)
     monkeypatch.setattr(drive_api, "move_item", move)
     monkeypatch.setattr(drive_api, "list_recent_files", list_files)
@@ -150,6 +147,33 @@ def env(monkeypatch):
         last_uploaded="2026-11-09T11:29:00Z",
     )
     return calls
+
+
+def test_old_pick_uses_child_once(env, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    child = task("child", "week2", None)
+    parent = replace(child, page_id="parent", child_task_page_ids=["child"])
+
+    async def get_task(tid):
+        await asyncio.sleep(0)
+        return parent if tid == "parent" else child
+
+    async def run():
+        await asyncio.gather(*(drive_watch.adopt(None, 11, "fweek6", "parent") for _ in range(2)))
+
+    monkeypatch.setattr(repositories, "get_task", get_task)
+    monkeypatch.setattr(repositories, "get_split_children", AsyncMock(return_value=[child]))
+    asyncio.run(run())
+    assert [r["task"] for r in env.recorded] == ["child"]
+    assert len(env.moved) == 1
+
+
+def test_ignored_files_cannot_be_adopted_from_old_menu(env):
+    stray_uploads.update_group("fweek6", status="ignored")
+    asyncio.run(drive_watch.adopt(None, 11, "fweek6", "w2"))
+    assert not env.moved and not env.recorded
 
 
 def test_補登_搬進標準資料夾_提交時間用實際上傳時間(env):

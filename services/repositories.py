@@ -1433,7 +1433,9 @@ async def get_task(task_page_id: str) -> TaskItem | None:
     if not task_page_id:
         return None
     page = await notion_api.retrieve_page(task_page_id)
-    return await _to_task_with_page_description(page) if page else None
+    if not page or page.get("archived") or page.get("in_trash"):
+        return None
+    return await _to_task_with_page_description(page)
 
 
 async def get_task_brief(task_page_id: str) -> TaskItem | None:
@@ -1441,7 +1443,7 @@ async def get_task_brief(task_page_id: str) -> TaskItem | None:
     if not task_page_id:
         return None
     page = await notion_api.retrieve_page(task_page_id)
-    return _to_task(page) if page else None
+    return _to_task(page) if page and not page.get("archived") and not page.get("in_trash") else None
 
 
 async def find_task_by_latest_submission_url(submission_url: str) -> TaskItem | None:
@@ -2050,7 +2052,7 @@ async def task_project_name(task: TaskItem) -> str | None:
     return project.name if project and project.name.strip() else None
 
 
-SUBMITTABLE_TASK_STATUSES = {"尚未開始", "進行中", "待提交", "需修改", "已逾期"}
+SUBMITTABLE_TASK_STATUSES = {"尚未開始", "進行中", "待提交", "需修改", "已逾期", "待審核"}
 
 
 # M4-24：「看起來要交作業」的任務。只看這兩種專案類型或名稱有「作業」：
@@ -2072,7 +2074,7 @@ def awaiting_submission_open(task: TaskItem) -> bool:
 
 
 def is_task_submittable(task: TaskItem) -> bool:
-    """可提交＝任務開放提交且還沒進入審核/結案狀態（待審核可重交由審核流退回）。"""
+    """開放交件且未結案，包含待審核時自願補交新版。"""
     if not task.open_for_submission:
         return False
     if task.status is None:
@@ -2195,11 +2197,16 @@ async def resolve_split_task(
     brief: bool = True,
 ) -> TaskItem | None:
     """藝人手上還有拆之前的共用任務卡時，按鈕導到他自己那份子任務。"""
-    if task is None or not task.child_task_page_ids or not artist_page_id:
+    if task is None or task_needs_split(task):
+        return None
+    if not task.child_task_page_ids:
         return task
+    if not artist_page_id or artist_page_id not in task.artist_page_ids:
+        return None
     mine = [c for c in await get_split_children(task.page_id) if artist_page_id in c.artist_page_ids]
     if not mine:
-        return task
+        # 拆到一半／新增藝人尚未補建：舊卡不可回寫整份母任務。
+        return None
     # 開著的優先；他那份已結案也導過去（不能落回母任務：在母任務上回報問題會把全部人的子任務一起收回）
     mine.sort(key=lambda c: (c.status in INACTIVE_TASK_STATUSES, c.status == "已封存"))
     return mine[0] if brief else await get_task(mine[0].page_id)
@@ -2277,6 +2284,10 @@ async def get_submissions_for_task(task_page_id: str) -> list[SubmissionItem]:
     return [_to_submission(page) for page in pages if not page.get("archived")]
 
 
+async def set_submission_latest(submission_page_id: str, latest: bool) -> None:
+    await notion_api.update_page(submission_page_id, {"是否最新版": _checkbox(latest)})
+
+
 async def relink_submission(submission_page_id: str, task_page_id: str, *, latest: bool) -> None:
     """共用任務的交件紀錄改接到那位藝人的子任務。"""
     await notion_api.update_page(
@@ -2345,7 +2356,7 @@ async def create_submission(
     return await notion_api.create_page(config.DS_SUBMISSIONS, props)
 
 
-async def mark_previous_submissions_not_latest(task_page_id: str) -> int:
+async def mark_previous_submissions_not_latest(task_page_id: str, *, keep_id: str = "") -> int:
     """同一任務的舊提交取消「是否最新版」，回傳處理筆數。"""
     pages = await notion_api.query_data_source(
         config.DS_SUBMISSIONS,
@@ -2354,8 +2365,9 @@ async def mark_previous_submissions_not_latest(task_page_id: str) -> int:
             {"property": "是否最新版", "checkbox": {"equals": True}},
         ]},
     )
+    pages = [p for p in pages if p["id"].replace("-", "") != keep_id.replace("-", "")]
     for page in pages:
-        await notion_api.update_page(page["id"], {"是否最新版": _checkbox(False)})
+        await set_submission_latest(page["id"], False)
     return len(pages)
 
 

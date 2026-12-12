@@ -93,7 +93,19 @@ def _existing_ids(path: Path) -> set[str]:
     if not path.exists():
         return set()
     with path.open(encoding="utf-8-sig", newline="") as f:
-        return {row["page_id"] for row in csv.DictReader(f) if row.get("page_id")}
+        reader = csv.DictReader(f, strict=True)
+        if reader.fieldnames != [*COLUMNS, EXTRA_COLUMN]:
+            raise ValueError(f"Audit Log CSV 欄位不完整：{path.name}")
+        ids = set()
+        for row in reader:
+            if None in row or None in row.values() or not row["page_id"]:
+                raise ValueError(f"Audit Log CSV 第 {reader.line_num} 行不完整：{path.name}")
+            ids.add(row["page_id"])
+    with path.open("rb") as f:
+        f.seek(-1, os.SEEK_END)
+        if f.read(1) != b"\n":
+            raise ValueError(f"Audit Log CSV 最後一行未寫完：{path.name}")
+    return ids
 
 
 def write_archive(pages: list[dict], archive_dir: Path | None = None) -> set[str]:

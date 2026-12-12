@@ -89,10 +89,21 @@ def test_registered_cogs_expose_exactly_ten_slash_commands():
     }
 
 
+def test_only_admin_task_guard_extends_to_task_channel(monkeypatch):
+    monkeypatch.setattr(channel_guard.config, "TASK_CHANNEL_ID", 123)
+    monkeypatch.setattr(channel_guard.config, "ADMIN_COMMAND_CHANNEL_ID", 456)
+    i = SimpleNamespace(channel_id=123, response=SimpleNamespace(send_message=AsyncMock()))
+    assert asyncio.run(channel_guard.ensure_admin_task_channel(i))
+    assert not asyncio.run(channel_guard.ensure_admin_channel(i))
+    monkeypatch.setattr(channel_guard.config, "TASK_CHANNEL_ID", 0)
+    assert not asyncio.run(channel_guard.ensure_admin_task_channel(i))
+    assert i.response.send_message.await_args.kwargs["ephemeral"]
+
+
 def test_management_task_commands_use_admin_channel_guard(monkeypatch):
     guard = AsyncMock(return_value=False)
     monkeypatch.setattr(channel_guard, "ensure_admin_channel", guard)
-    interaction = SimpleNamespace()
+    interaction = SimpleNamespace(channel_id=-1)
 
     async def run():
         cases = (

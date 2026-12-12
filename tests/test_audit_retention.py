@@ -69,6 +69,18 @@ def test_先存CSV再移垃圾桶_依台灣時間的月份分檔(monkeypatch, tm
     assert (tmp_path / "2026-08.csv").read_bytes().startswith(b"\xef\xbb\xbf"), "Excel 要看得懂中文"
 
 
+def test_incomplete_csv_must_not_authorize_trash(monkeypatch, tmp_path):
+    import pytest
+
+    fake = FakeNotion(monkeypatch, [page("a")])
+    audit_retention.write_archive([page("a")], tmp_path)
+    path = tmp_path / "2026-08.csv"
+    path.write_bytes(path.read_bytes().split(b"\n", 1)[0] + b"\na,")
+    with pytest.raises(ValueError):
+        asyncio.run(audit_retention.run_once(NOW, retention_days=90, archive_dir=tmp_path))
+    assert fake.trashed == []
+
+
 def test_存檔失敗就不刪(monkeypatch, tmp_path):
     fake = FakeNotion(monkeypatch, [page("a")])
 

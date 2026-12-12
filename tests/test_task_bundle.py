@@ -357,6 +357,33 @@ def _bundle(bot):
     return ids(bot.sent[0][2])[0].split(":")[1]
 
 
+def test_bundle_read_failure_keeps_retry_button(repos, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    bot = FakeBot()
+    bundle_id = _bundle(bot)
+    _patch_tasks(monkeypatch, {})
+    monkeypatch.setattr(repositories, "get_task_brief", AsyncMock(side_effect=RuntimeError("Notion 502")))
+    msg = EditableMessage()
+    interaction = SimpleNamespace(user=SimpleNamespace(id=100), client=bot, message=msg,
+                                  response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
+    assert asyncio.run(tasks_artist.receive_bundle(interaction, bundle_id, msg)) == 0
+    assert not msg.edits
+    assert "稍後再按一次" in interaction.followup.send.await_args.args[0]
+
+
+def test_old_bundle_reports_child_as_original_option(repos, monkeypatch):
+    from dataclasses import replace
+
+    bundle_id = _bundle(FakeBot())
+    _patch_tasks(monkeypatch, {"t1": task("t1"), "t2": task("t2")})
+    child = replace(task("child"), parent_task_page_ids=["t2"])
+    message = EditableMessage()
+    asyncio.run(tasks_artist.after_concern_reported(_modal_interaction([]), child, message, bundle_id))
+    assert "~~任務t2~~" in message.content
+    assert "收下剩下 1 筆" in message.content
+
+
 def test_合併通知回報一筆_原地劃掉_按鈕變其餘收到(repos, monkeypatch):
     bot = FakeBot()
     bundle_id = _bundle(bot)

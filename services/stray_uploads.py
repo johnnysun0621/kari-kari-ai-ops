@@ -27,7 +27,7 @@ MAX_GROUP_DEPTH = 4
 MAX_STRUCTURE_DEPTH = 3
 MAX_TASK_OPTIONS = 24
 FOLDER_MIME = "application/vnd.google-apps.folder"
-VER_RE = re.compile(r"_ver\.\d+$")
+VER_RE = re.compile(r"(?:^|_)ver\.\d+$")
 SKIP_FOLDER_NAMES = {"老師回饋"}
 
 # 狀態：asked 已私訊等回覆／dm_failed 私訊不通／no_task 沒有可交的作業／ignored 藝人說不是作業／submitted 已補登
@@ -122,7 +122,7 @@ def _children(service, folder_id: str) -> list[dict]:
         result = service.files().list(
             q=f"'{folder_id}' in parents and trashed = false",
             pageSize=200, pageToken=token,
-            fields="nextPageToken, files(id,name,mimeType,size,createdTime,modifiedTime,owners(me))",
+            fields="nextPageToken, files(id,name,mimeType,size,createdTime,modifiedTime,owners(me),appProperties)",
             includeItemsFromAllDrives=True, supportsAllDrives=True,
         ).execute()
         items += result.get("files", [])
@@ -171,7 +171,7 @@ def scan_zone_sync(service, zone_id: str, zone_name: str = "專區最上層") ->
         for item in _children(service, folder_id):
             name = item.get("name", "")
             if item["mimeType"] == FOLDER_MIME:
-                if VER_RE.search(name) or name in SKIP_FOLDER_NAMES:
+                if (item.get("appProperties") or {}).get("ritsuTask") or VER_RE.search(name) or name in SKIP_FOLDER_NAMES:
                     continue  # 小律的交件／批改檔資料夾，一般流程在管
                 if _owned_by_ritsu(item):
                     if depth < MAX_STRUCTURE_DEPTH:
@@ -240,7 +240,7 @@ def suggest_tasks(tasks, last_uploaded: str, hint: str = "") -> list:
     def key(task):
         name = (task.name or "").lower()
         overlap = sum(1 for token in tokens if token in name)
-        return (-overlap, abs(task.end - uploaded) if task.end else far)
+        return (task.status == "待審核", -overlap, abs(task.end - uploaded) if task.end else far)
 
     candidates = [task for task in tasks if repositories.is_task_submittable(task)]
     return sorted(candidates, key=key)[:MAX_TASK_OPTIONS]
@@ -261,6 +261,7 @@ def ask_text(group: StrayGroup, tz, has_tasks: bool) -> str:
     if has_tasks:
         lines += [
             "這是要交哪一筆作業呢？選好之後，小律會幫你放到正確的位置並交件，**不用重傳**。",
+            "選「待審核」會補交成新版，老師只審這批檔案。",
             "不是作業的話，按「不是作業，不用交」就好。",
         ]
     else:

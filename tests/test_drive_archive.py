@@ -8,6 +8,20 @@ from services import drive_archive, repositories
 NOW = datetime(2026, 7, 10, 15, 0, tzinfo=config.TZ)
 
 
+def test_submission_scan_skips_feedback_and_old_versions():
+    from unittest.mock import MagicMock
+    from services import drive_api
+    api = MagicMock()
+    listing = api.files.return_value.list
+    listing.return_value.execute.side_effect = [
+        {"files": [{"id": name, "name": name, "mimeType": drive_api._FOLDER_MIME}
+                   for name in ["ver.2", "作業_2026.10.01_ver.1", "老師回饋", "歌曲"]]},
+        {"files": [{"id": "1", "name": "song.wav"}]},
+    ]
+    files = drive_api._list_recent_files_sync(api, "task", NOW)
+    assert [f["path"] for f in files] == ["歌曲/song.wav"]
+
+
 def task(task_type: str | None = "課程時間&作業繳交", drive_folder_url: str = ""):
     return repositories.TaskItem(
         page_id="task-1",
@@ -63,7 +77,7 @@ class TestProjectFolder:
 class TestArchivePath:
     def test_path_is_project_then_task(self):
         assert drive_archive.archive_path_for_submission(task(), NOW, PROJECT) == [
-            PROJECT, "2026.07.10_編曲作業",
+            PROJECT, "編曲作業",
         ]
 
     def test_no_type_folder_or_month_layer(self):
@@ -72,28 +86,28 @@ class TestArchivePath:
 
     def test_task_without_project(self):
         assert drive_archive.archive_path_for_submission(task(), NOW) == [
-            "未分專案", "2026.07.10_編曲作業",
+            "未分專案", "編曲作業",
         ]
 
     def test_review_feedback_path_is_under_task_folder(self):
         assert drive_archive.archive_path_for_review_feedback(task(), NOW, PROJECT) == [
-            PROJECT, "2026.07.10_編曲作業", "老師回饋",
+            PROJECT, "編曲作業", "老師回饋",
         ]
 
     def test_task_name_is_sanitized_and_task_id_makes_folder_stable(self):
         current = task()
         current.name = '表演/藝術：第一版'
-        assert drive_archive.task_folder_name(current, NOW) == "2026.07.10_表演_藝術：第一版"
+        assert drive_archive.task_folder_name(current, NOW) == "表演_藝術：第一版"
 
-    def test_task_folder_uses_deadline_when_available(self):
+    def test_task_folder_ignores_deadline_when_available(self):
         current = task()
         current.end = datetime(2026, 7, 25, tzinfo=config.TZ)
-        assert drive_archive.task_folder_name(current, NOW) == "2026.07.25_編曲作業"
+        assert drive_archive.task_folder_name(current, NOW) == "編曲作業"
 
-    def test_task_folder_uses_notion_created_at_without_deadline(self):
+    def test_task_folder_ignores_notion_created_at_without_deadline(self):
         current = task()
         current.created_at = datetime(2026, 7, 9, 23, 30, tzinfo=config.TZ)
-        assert drive_archive.task_folder_name(current, NOW) == "2026.07.09_編曲作業"
+        assert drive_archive.task_folder_name(current, NOW) == "編曲作業"
 
     def test_review_feedback_folder_prefix_is_versioned(self):
         assert drive_archive.versioned_folder_prefix("老師回饋", NOW) == "老師回饋_2026.07.10_ver."
@@ -130,7 +144,7 @@ class TestResolveArchiveTarget:
 
     def test_zone_with_project_path(self):
         assert drive_archive.resolve_archive_target(task(), self.ZONE, NOW, PROJECT) == (
-            "ZoneId123", [PROJECT, "2026.07.10_編曲作業"],
+            "ZoneId123", [PROJECT, "編曲作業"],
         )
 
     def test_task_folder_wins_even_if_project_renamed(self):
@@ -152,7 +166,7 @@ class TestResolveReviewFeedbackTarget:
     def test_task_project_path(self):
         assert drive_archive.resolve_review_feedback_target(
             "https://drive.google.com/drive/folders/ZoneId123", NOW, task(), PROJECT
-        ) == ("ZoneId123", [PROJECT, "2026.07.10_編曲作業", "老師回饋"])
+        ) == ("ZoneId123", [PROJECT, "編曲作業", "老師回饋"])
 
     def test_written_back_task_folder_holds_feedback(self):
         t = task(drive_folder_url="https://drive.google.com/drive/folders/TaskFolder9")

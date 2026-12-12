@@ -66,6 +66,11 @@ def env(monkeypatch):
     tasks = [task("class"), task("late", "已逾期", end=datetime(2026, 11, 20, tzinfo=TZ))]
     lines = []
 
+    async def brief(tid):
+        return next(t for t in tasks if t.page_id == tid)
+
+    monkeypatch.setattr(repositories, "get_task_brief", brief)
+
     async def get_active_tasks():
         return tasks
 

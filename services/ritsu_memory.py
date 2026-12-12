@@ -12,7 +12,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from services import ritsu_voice
@@ -133,9 +133,15 @@ def set_notes(artist, notes, now: datetime | None = None) -> None:
 
 def clear(artist_page_id: str) -> bool:
     removed = _load()["artists"].pop(artist_page_id, None) is not None
-    if removed:
-        _save()
+    # 只留清除時間，避免凌晨從 Discord 歷史對話重新學回已忘記的內容。
+    _load()["meta"].setdefault("cleared_at", {})[artist_page_id] = datetime.now(timezone.utc).isoformat()
+    _save()
     return removed
+
+
+def cleared_at(artist_page_id: str) -> datetime | None:
+    stamp = _load()["meta"].get("cleared_at", {}).get(artist_page_id)
+    return datetime.fromisoformat(stamp) if stamp else None
 
 
 def meta(key: str, default=None):

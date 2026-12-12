@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)  # 搬進來的檔案都算（它們的上傳時間比新資料夾早）
 _KEY = r"(?P<key>[fl][\w-]{1,80})"
+_adopting: set[str] = set()
 
 
 def _folder_url(folder_id: str) -> str:
@@ -64,6 +65,9 @@ class StrayIgnoreButton(discord.ui.DynamicItem[discord.ui.Button], template=rf"s
 
     async def callback(self, interaction: discord.Interaction) -> None:
         entry = stray_uploads.get_group(self.key)
+        if self.key in _adopting or not entry or entry.get("status") not in stray_uploads.PENDING_STATUSES:
+            await interaction.response.send_message("這批檔案正在處理或已處理完畢。")
+            return
         if entry and str(entry.get("discord_user_id")) != str(interaction.user.id):
             await interaction.response.send_message("❌ 這不是你的檔案。")
             return
@@ -93,39 +97,64 @@ def stray_view(key: str, task_list: list, now: datetime) -> discord.ui.View:
 
 
 async def adopt(client, discord_user_id: int, key: str, task_page_id: str) -> tuple[str, bool]:
+    if key in _adopting:
+        return "這批檔案正在補登，請稍候。", False
+    _adopting.add(key)
+    try:
+        return await _adopt_once(client, discord_user_id, key, task_page_id)
+    finally:
+        _adopting.discard(key)
+
+
+async def _adopt_once(client, discord_user_id: int, key: str, task_page_id: str) -> tuple[str, bool]:
     """把這組檔案交到選的作業：開標準資料夾 → 整組搬進去 → 照一般交件寫 Notion。回傳（給藝人的話, 是否完成）。"""
     entry = stray_uploads.get_group(key)
     if not entry or entry.get("status") == "submitted":
         return "這些檔案已經交過了喔。", True
     if str(entry.get("discord_user_id")) != str(discord_user_id):
         return "❌ 這不是你的檔案。", False
+    if entry.get("status") not in stray_uploads.PENDING_STATUSES:
+        return "這批檔案已不在待確認清單，請用 `/我的任務` 重新提交。", True
     tz = config.get_tenant().tz
     now = datetime.now(tz)
     artist = await repositories.find_artist_by_discord_id(discord_user_id)
     task = await repositories.get_task(task_page_id)
-    if artist is None or task is None or artist.page_id not in task.artist_page_ids \
+    if artist is not None:
+        task = await repositories.resolve_split_task(task, artist.page_id, brief=False)
+    if artist is None or task is None or not task.discord_visible or artist.page_id not in task.artist_page_ids \
             or not repositories.is_task_submittable(task):
         return "❌ 這筆作業現在不能交了，請選別筆，或直接跟公司說。", False
 
+    cog = client.get_cog("SubmissionsCog") if client else None
+    if cog:
+        async with cog.task_lock(task.page_id):
+            current = await repositories.get_task(task.page_id)
+            if (not current or current.latest_submission_url != task.latest_submission_url
+                    or not current.discord_visible or artist.page_id not in current.artist_page_ids
+                    or repositories.hidden_from_task_flows(current) or not repositories.is_task_submittable(current)):
+                return "作業已變更，請回到「我的任務」確認最新狀態。", False
+            return await _record_group(client, discord_user_id, key, entry, artist, current, now, tz)
+    return await _record_group(client, discord_user_id, key, entry, artist, task, now, tz)
+
+
+async def _record_group(client, discord_user_id, key, entry, artist, task, now, tz):
     moved = False
     folder_url = ""
     files: list[dict] = []
     try:
-        target, _ = await submissions._resolve_submission_target(task, artist, now)
-        if target is None:
-            raise RuntimeError("找不到這位藝人的 Drive 專區")
-        base_folder_id, segments = target
-        ver, _path = await submissions._ensure_next_version_folder(
-            base_folder_id=base_folder_id, parent_path=segments, item_name=task.name, created_at=now,
-        )
+        ver = await submissions.prepare_submission_folder(task, artist, now)
         if entry["kind"] == "folder":
-            await drive_api.move_item(entry["folder_id"], ver["id"])
+            if entry["folder_id"] != ver["id"]:
+                await drive_api.move_item(entry["folder_id"], ver["id"])
         else:
             for file_id in entry.get("file_ids") or []:
                 await drive_api.move_item(file_id, ver["id"])
         moved = True
         folder_url = ver.get("webViewLink") or _folder_url(ver["id"])
-        files = await drive_api.list_recent_files(ver["id"], EPOCH)
+        if entry["kind"] == "folder":
+            files = await drive_api.list_recent_files(entry["folder_id"], EPOCH)
+        else:
+            files = await drive_api.get_files(entry.get("file_ids") or [])
     except Exception:
         logger.exception("補登時搬到標準資料夾失敗，改用原本的位置：%s", key)
         moved = False

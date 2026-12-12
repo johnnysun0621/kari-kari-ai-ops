@@ -138,7 +138,7 @@ flowchart LR
 |---|---|---|---|---|
 | `/我的任務` | `tasks_artist.my_tasks` | 不在任務查詢入口；不是藝人 | 讀 Tasks（`Discord 顯示`=true 且直接關聯）＋內頁 | 無 |
 | **📤 提交任務（N）** | `edit_submit_task_list()` | N=0 不顯示 | 讀；可提交＝`是否開放提交` 且狀態 ∈ 尚未開始／進行中／待提交／需修改／已逾期／空白 | 無 |
-| **選擇要提交的任務…** | `start_file_upload_wait()` | — | Drive：找或建任務夾（見「Notion 欄位對照」Drive 段），建下一個 `ver.N`；同人同任務還沒交成功就沿用，最多 `UNSUBMITTED_FOLDER_KEEP_DAYS`（30）天，交成功才 forget（`.state/pending_drive_uploads.json`，2026-11-10 起不再看 3 小時入口期限）。單一藝人任務第一次建夾時寫 Tasks `Google Drive Folder`；多藝人寫內頁「Drive 資料夾索引」 | 無 |
+| **選擇要提交的任務…** | `start_file_upload_wait()` | — | Drive：找或建任務夾（見「Notion 欄位對照」Drive 段），首次直接上傳，重交開 `ver.2` 起的版本夾；同人同任務還沒交成功就沿用，最多 `UNSUBMITTED_FOLDER_KEEP_DAYS`（30）天，交成功才 forget（`.state/pending_drive_uploads.json`，2026-11-10 起不再看 3 小時入口期限）。單一藝人任務第一次建夾時寫 Tasks `Google Drive Folder`；多藝人寫內頁「Drive 資料夾索引」 | 無 |
 | **我已上傳到 Drive** | `complete_drive_folder_submission()` | 不是開啟者；找不到入口建立後的新檔（查 3 次，間隔 2 秒；`drive_api.list_recent_files` 往子資料夾找 3 層、最多 200 個，檔名帶路徑） | 舊 Submissions `是否最新版`=false；新增 Submissions（提交名稱、提交藝人、關聯任務、提交來源=Discord、提交類型=檔案、檔案類型、審核狀態=待審核、權限等級=藝人本人、是否最新版、提交時間、Drive URL、Drive File ID、原始檔名、檔案大小 MB、備註）；Tasks `任務狀態`=待審核、`最新提交 URL`=提交頁、清 `修改期限`；Audit「提交任務（Drive 資料夾）」 | `審核人員`（People 身份類型 公司成員／老師且有 ID）私訊 `📥 **新提交待審核（Drive 資料夾）**`＋`REVIEW_HOW_TO`；都沒有則營運內部通知 `🟥 要處理｜…（沒有指定審核人）` |
 | **↩️ 返回任務選擇**／**↩️ 返回我的任務** | — | — | 無（Drive 夾保留） | 無 |
 
@@ -310,7 +310,7 @@ flowchart LR
 | 課後作業通知 | 每輪 | `_check_task_assignment_notifications` | 見「Notion 欄位變更觸發的流程」 | 作業卡 | assignment state |
 | 小律記憶整理 | 每 30 分檢查，`SUMMARY_HOUR`（3）點後一天一次 | `CourseQACog.memory_loop` → `_run_nightly_memory` | 從 `summary_until` 到現在，私人討論串裡藝人有發言的（讀 Discord 歷史，`_thread_turns`） | AI 依舊筆記＋對話寫新筆記（`ritsu_memory.summarize`），程式再擋敏感詞；AI 用不了保留舊筆記（M6-11） | `meta.summary_date` |
 | 小律週報 | 週一 `WEEKLY_REPORT_HOUR`（10）點後一次 | `_run_weekly_report` | 上週一 00:00～本週一 00:00 的討論串 | 營運內部通知 `🤖 **小律週報**`：幾位藝人問幾次、答不出來的題（小律回覆含「請問公司／查不到／沒有資料／做不到」等）、使用回饋筆數（`count_feedback_since`） | `meta.weekly_week`，送出成功才記 |
-| Drive 散檔掃描 | 每 30 分檢查，`SCAN_HOURS`（12、21）點後各一次 | `drive_watch.DriveWatchCog.watch_loop` → `run_scan` → `stray_uploads.scan_zone_sync` | 每位可排課藝人的 Drive 專區：擁有者不是小律的資料夾整組算、小律資料夾裡的散檔依資料夾算；跳過 `*_ver.N` 與「老師回饋」；最近 `LOOKBACK_DAYS`（14）天、最後上傳滿 `QUIET_MINUTES`（30）分（M4-23） | 私訊藝人 `📂 **小律在你的 Drive 看到新檔案**`＋選單／按鈕（DynamicItem `stray_pick:`、`stray_ignore:`）；Audit「Drive 直接上傳待確認」；選了作業 → `drive_watch.adopt`：開 ver 夾、`drive_api.move_item` 整組搬入、`submissions.record_folder_submission`（`submitted_at`＝最後上傳時間、備註原位置、Audit「提交任務（Drive 補登）」）；搬不動就原地登記 | `.state/stray_uploads.json`：`meta.last_slot`；每組 `status`（asked／dm_failed／no_task／ignored／submitted／gone）。營運早報 📂 區塊列 asked／dm_failed／no_task，submitted 列一次 |
+| Drive 散檔掃描 | 每 30 分檢查，`SCAN_HOURS`（12、21）點後各一次 | `drive_watch.DriveWatchCog.watch_loop` → `run_scan` → `stray_uploads.scan_zone_sync` | 每位可排課藝人的 Drive 專區：擁有者不是小律的資料夾整組算、小律資料夾裡的散檔依資料夾算；跳過有 ritsuTask 標記的作業夾、`ver.N`、`*_ver.N` 與「老師回饋」；最近 `LOOKBACK_DAYS`（14）天、最後上傳滿 `QUIET_MINUTES`（30）分（M4-23） | 私訊藝人 `📂 **小律在你的 Drive 看到新檔案**`＋選單／按鈕（DynamicItem `stray_pick:`、`stray_ignore:`）；Audit「Drive 直接上傳待確認」；選了作業 → `drive_watch.adopt`：首交用作業夾、重交開版本夾、`drive_api.move_item` 整組搬入、`submissions.record_folder_submission`（`submitted_at`＝最後上傳時間、備註原位置、Audit「提交任務（Drive 補登）」）；搬不動就原地登記 | `.state/stray_uploads.json`：`meta.last_slot`；每組 `status`（asked／dm_failed／no_task／ignored／submitted／gone）。營運早報 📂 區塊列 asked／dm_failed／no_task，submitted 列一次 |
 | Audit Log 保留 | 每 1 小時（獨立 loop） | `audit_retention.AuditRetentionCog` → `services/audit_retention.run_once` | Audit Log `created_time` 早於 now−`AUDIT_RETENTION_DAYS`（90）天；一次最多 `BATCH_SIZE`（200）筆，舊的先（M7-09） | 先寫本機 `archive/audit_log/YYYY-MM.csv`（台灣時間月份、utf-8-sig、fsync），確定存好才移到 Notion 垃圾桶；Drive 不動 | CSV 用 `page_id` 去重；移垃圾桶失敗留在 Notion 下一輪再試。手動：`scripts/archive_audit_log.py --dry-run／--all` |
 | 清除任務已刪除的提交 | 每輪 | `_cleanup_orphan_submissions` | Submissions `關聯任務` 空白、建立超過 1 小時、有這個欄位（M4-20） | 移到 Notion 垃圾桶（`archived`）；Audit「清除提交｜{提交名稱}」，操作類型「更新」；Drive 檔案不動 | 已在垃圾桶的查不到；重複封存當成功 |
 | Drive 健康檢查 | 10:00 後一次 | `_check_drive_health` | 有設 `GOOGLE_DRIVE_ROOT_FOLDER_ID` | 失敗 `⚙️ 系統警告｜Google Drive 健康檢查失敗`；恢復改成 🟢 | 一天一次 |
@@ -429,10 +429,10 @@ flowchart LR
 ### Drive 路徑（`services/drive_archive.py`）
 
 1. Tasks `Google Drive Folder` 有值 → 直接用
-2. 否則 Artists `Google Drive 資料夾` → `{專案名稱或未分專案}/{YYYY.MM.DD_任務名稱}`
+2. 否則 Artists `Google Drive 資料夾` → `{專案名稱或未分專案}/{任務名稱}`
 3. 否則 `GOOGLE_DRIVE_ROOT_FOLDER_ID/{藝人名}/…`（不寫回 Artists）
 
-交件夾 `{任務名稱}_{YYYY.MM.DD}_ver.N`；批改檔 `老師回饋/老師回饋_{YYYY.MM.DD}_ver.N`。名稱非法字元換 `_`，截 70 字；找或建依名稱比對。**程式不設定任何分享權限。**
+首交直接放作業夾；補交從 `ver.2` 起，接續舊版編號，舊夾不搬不改名；批改檔 `老師回饋/老師回饋_{YYYY.MM.DD}_ver.N`。名稱非法字元換 `_`，截 70 字；新作業夾用 Drive appProperties.ritsuTask 區分同名任務。**程式不設定任何分享權限。**
 
 ---
 

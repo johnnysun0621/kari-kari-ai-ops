@@ -498,7 +498,7 @@ class RemindersCog(commands.Cog):
                 await user.send(task_notifications.acknowledgement_reminder_message(artist_tasks))
                 from cogs.tasks_artist import send_task_dm
                 for task in artist_tasks:
-                    await send_task_dm(user, task.page_id, task_notifications.notification_message(task))
+                    await send_task_dm(user, task.page_id, task_notifications.notification_message(task), task=task)
                 await audit.log_event(
                     event_name=f"任務未確認提醒｜{artist.name}",
                     action_type="提醒",

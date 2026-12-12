@@ -10,6 +10,7 @@ googleapiclient 是 blocking 的——所有呼叫都包 asyncio.to_thread，
 import asyncio
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -88,10 +89,14 @@ def _escape_query_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
-def _find_or_create_folder_sync(service, parent_id: str, name: str) -> str:
+def _find_or_create_folder_sync(service, parent_id: str, name: str, *, task_key: str = "") -> str:
+    selector = (
+        "appProperties has { key='ritsuTask' and value='" + _escape_query_value(task_key) + "' }"
+        if task_key else f"name = '{_escape_query_value(name)}'"
+    )
     query = (
         f"'{parent_id}' in parents"
-        f" and name = '{_escape_query_value(name)}'"
+        f" and {selector}"
         f" and mimeType = '{_FOLDER_MIME}'"
         " and trashed = false"
     )
@@ -105,8 +110,11 @@ def _find_or_create_folder_sync(service, parent_id: str, name: str) -> str:
     files = result.get("files", [])
     if files:
         return files[0]["id"]
+    body = {"name": name, "mimeType": _FOLDER_MIME, "parents": [parent_id]}
+    if task_key:
+        body["appProperties"] = {"ritsuTask": task_key}
     created = service.files().create(
-        body={"name": name, "mimeType": _FOLDER_MIME, "parents": [parent_id]},
+        body=body,
         fields="id",
         supportsAllDrives=True,
     ).execute()
@@ -178,13 +186,17 @@ async def ensure_folder_path(
     *,
     base_folder_id: str,
     path_segments: list[str],
+    task_key: str = "",
 ) -> dict:
     """Find-or-create a folder path and return the final Drive folder resource."""
     def run() -> dict:
         service = _get_service()
         folder_id = base_folder_id
-        for segment in path_segments:
-            folder_id = _find_or_create_folder_sync(service, folder_id, segment)
+        for index, segment in enumerate(path_segments):
+            if task_key and index == len(path_segments) - 1:
+                folder_id = _find_or_create_folder_sync(service, folder_id, segment, task_key=task_key)
+            else:
+                folder_id = _find_or_create_folder_sync(service, folder_id, segment)
         return _folder_resource_sync(service, folder_id)
 
     return await asyncio.to_thread(run)
@@ -254,6 +266,9 @@ def _list_recent_files_sync(service, folder_id: str, since: datetime) -> list[di
             ).execute()
             for item in result.get("files", []):
                 if item.get("mimeType") == _FOLDER_MIME:
+                    if depth == 0 and (item.get("name") == "老師回饋" or
+                                       re.search(r"(?:^|_)ver\.\d+$", item.get("name", ""))):
+                        continue
                     if depth < MAX_SUBFOLDER_DEPTH:
                         queue.append((item["id"], f"{prefix}{item.get('name', '')}/", depth + 1))
                     continue
@@ -272,6 +287,17 @@ def _move_item_sync(service, item_id: str, new_parent_id: str) -> None:
         fileId=item_id, addParents=new_parent_id, removeParents=old_parents,
         fields="id,parents", supportsAllDrives=True,
     ).execute()
+
+
+async def tag_task_folder(folder_id: str, task_key: str) -> None:
+    """替既有的作業夾補上任務標記（appProperties.ritsuTask），散檔偵測才會跳過它。"""
+    def run() -> None:
+        _get_service().files().update(
+            fileId=folder_id, body={"appProperties": {"ritsuTask": task_key}},
+            fields="id", supportsAllDrives=True,
+        ).execute()
+
+    await asyncio.to_thread(run)
 
 
 async def move_item(item_id: str, new_parent_id: str) -> None:

@@ -13,7 +13,7 @@ from cogs.ops_actions import OpsClaimButton, OpsDoneButton
 from cogs.ops_briefing import OpsDetailSelect
 from cogs.scheduling_artist import PoolAvailabilityButton
 from cogs.drive_watch import StrayIgnoreButton, StrayTaskSelect
-from cogs.submissions import ReviewFeedbackDriveLinkButton
+from cogs.submissions import ReviewFeedbackDriveLinkButton, TaskUploadButton
 from cogs.tasks_artist import (
     BundleConcernSelect, BundleDetailSelect, BundleReceiveButton, ReminderAckButton, TaskConcernButton, TaskReceiptButton,
 )
@@ -81,6 +81,7 @@ class KariKariBot(commands.Bot):
         # persistent 按鈕：bot 重啟後公告上的「填寫可用時間」仍可用
         self.add_dynamic_items(PoolAvailabilityButton)
         self.add_dynamic_items(TaskReceiptButton)
+        self.add_dynamic_items(TaskUploadButton)
         self.add_dynamic_items(TaskConcernButton)
         self.add_dynamic_items(ReminderAckButton)
         self.add_dynamic_items(BundleDetailSelect, BundleReceiveButton, BundleConcernSelect)  # 合併任務通知（M3-27）

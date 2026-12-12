@@ -20,6 +20,57 @@ SUBMISSION = repositories.SubmissionItem(
 )
 
 
+@pytest.mark.parametrize("status,latest,linked", [
+    ("通過", True, True), ("待審核", False, True), ("待審核", True, False), ("待審核", True, True),
+])
+def test_review_rechecks_current_version_and_prevents_duplicate(monkeypatch, status, latest, linked):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    cog = submissions.SubmissionsCog.__new__(submissions.SubmissionsCog)
+    cog._reviewing = set()
+    cog._apply_review = AsyncMock()
+    current = replace(SUBMISSION, status=status, latest=latest, task_page_ids=["t1"] if linked else [])
+    interaction = SimpleNamespace(followup=SimpleNamespace(send=AsyncMock()))
+
+    async def reload(page_id):
+        await asyncio.sleep(0)
+        return current
+
+    async def run():
+        await asyncio.gather(*(cog.complete_discord_review(interaction, SUBMISSION, "通過", "")
+                               for _ in range(2)))
+
+    monkeypatch.setattr(repositories, "get_submission", reload)
+    monkeypatch.setattr(repositories, "get_task_brief", AsyncMock(return_value=SimpleNamespace(latest_submission_url=current.url)))
+    asyncio.run(run())
+    assert cog._apply_review.await_count == int(status == "待審核" and latest and linked)
+    assert not cog._reviewing
+
+
+def test_old_review_window_cannot_approve_replaced_submission(monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+    old = replace(SUBMISSION, status="待審核", latest=True)
+    cog = submissions.SubmissionsCog.__new__(submissions.SubmissionsCog)
+    cog._reviewing = set()
+    cog._apply_review = AsyncMock()
+    interaction = SimpleNamespace(followup=SimpleNamespace(send=AsyncMock()))
+    monkeypatch.setattr(repositories, "get_submission", AsyncMock(return_value=old))
+    monkeypatch.setattr(repositories, "get_task_brief", AsyncMock(return_value=SimpleNamespace(latest_submission_url="new")))
+
+    async def run():
+        async with cog.task_lock("t1"):
+            review = asyncio.create_task(cog.complete_discord_review(interaction, old, "通過", ""))
+            await asyncio.sleep(0)
+            assert not review.done()
+        await review
+
+    asyncio.run(run())
+    cog._apply_review.assert_not_awaited()
+    assert "最新版" in interaction.followup.send.await_args.args[0]
+
+
 class FakeInteraction:
     def __init__(self, user_id=42, message_content="原本的訊息", cog=None):
         self.log = []

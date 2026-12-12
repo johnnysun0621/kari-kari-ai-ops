@@ -10,6 +10,7 @@ from discord.ext import commands
 
 import config
 from cogs import channel_guard, paging, ui_text
+from cogs.submissions import TaskUploadButton
 from services.permissions import is_admin
 from services import (
     audit, notification_log, ops_notice, repositories, ritsu_memory, ritsu_voice, scheduling_sla, task_bundle,
@@ -61,7 +62,8 @@ async def clear_old_notifications(
     return deleted
 
 
-async def send_task_dm(user: discord.abc.User, task_id: str, content: str, client=None) -> discord.Message:
+async def send_task_dm(user: discord.abc.User, task_id: str, content: str, client=None, *,
+                       task: repositories.TaskItem | None = None) -> discord.Message:
     """送出帶「收到任務」按鈕的任務通知，並記下訊息編號，之後按收到時才清得掉舊的（M3-23）。
 
     送之前先刪掉同一任務發給這個人的舊通知（M3-27）：重送時私訊裡只留最新那張。
@@ -71,6 +73,7 @@ async def send_task_dm(user: discord.abc.User, task_id: str, content: str, clien
     view = discord.ui.View(timeout=None)
     view.add_item(TaskReceiptButton(task_id))
     view.add_item(TaskConcernButton(task_id))
+    TaskUploadButton.add_if_open(view, task)
     # 不掛 Notion 連結按鈕：任務頁往上翻就是整個 Tasks，藝人會看到其他人的任務。
     message = await user.send(content, view=view)
     state = notification_log.shared()
@@ -195,7 +198,9 @@ def received_line(task: repositories.TaskItem, received_at: datetime) -> str:
     """
     now = datetime.now(config.get_tenant().tz)
     line = f"✅ 已確認收到任務｜{task.name}（{ui_text.deadline_text(task, now)}）｜{received_at:%m/%d %H:%M}"
-    if task.open_for_submission or repositories.expects_submission(task):
+    if task.status == "待審核":
+        line += "\n　　作業已交，正在等審核。"
+    elif task.open_for_submission or repositories.expects_submission(task):
         line += f"\n　　{HOMEWORK_REMINDER}"
     return line
 
@@ -207,6 +212,7 @@ async def mark_previous_notifications_received(
     received_at: datetime,
     current_message: discord.Message | None = None,
     collapsed: str | None = None,
+    task: repositories.TaskItem | None = None,
 ) -> int:
     """按了「收到任務」：按的那則收成一行，同一任務發給這位藝人的其他舊通知刪掉。
 
@@ -218,7 +224,7 @@ async def mark_previous_notifications_received(
     if current_message is not None:
         try:
             content = collapsed or (current_message.content + notification_log.received_suffix(received_at))
-            await current_message.edit(content=content[:2000], view=_concern_only_view(task_id))
+            await current_message.edit(content=content[:2000], view=_received_view(task_id, task))
             handled += 1
         except Exception:
             logger.warning("任務通知無法收合：%s／%s", task_id, current_message.id)
@@ -227,10 +233,11 @@ async def mark_previous_notifications_received(
     return handled
 
 
-def _concern_only_view(task_id: str) -> discord.ui.View:
+def _received_view(task_id: str, task: repositories.TaskItem | None) -> discord.ui.View:
     """收到之後仍可回報問題（M3-27）：收成一行的那則留一顆「有問題・無法配合」。"""
     view = discord.ui.View(timeout=None)
     view.add_item(TaskConcernButton(task_id))
+    TaskUploadButton.add_if_open(view, task)
     return view
 
 
@@ -284,7 +291,7 @@ class TaskReceiptButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ta
             received = task.discord_acknowledged_at or datetime.now(config.get_tenant().tz)
             await mark_previous_notifications_received(
                 interaction.client, self.task_id, interaction.user.id, received,
-                interaction.message, received_line(task, received),
+                interaction.message, received_line(task, received), task=task,
             )
             return
 
@@ -310,7 +317,7 @@ class TaskReceiptButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ta
             return
         handled = await mark_previous_notifications_received(
             interaction.client, self.task_id, interaction.user.id, received_at,
-            interaction.message, received_line(task, received_at),
+            interaction.message, received_line(task, received_at), task=task,
         )
         # 不再另外回一則「已收到」：按的那則自己收成一行就是回饋，私訊不會越疊越長（M3-24）。
         logger.info("收到任務：%s，收合／清掉 %s 則通知", task.name, handled)
@@ -475,7 +482,8 @@ async def after_concern_reported(
     reply = concern_sent_reply(task)
     try:
         if bundle_id:
-            pending = await refresh_bundle_after_concern(origin, bundle_id, task.page_id)
+            entry = task_bundle.bundle_for(notification_log.shared(), bundle_id) or {}
+            pending = await refresh_bundle_after_concern(origin, bundle_id, task_bundle.message_task_id(task, entry))
             if pending:
                 reply += f"\n剩下 {pending} 筆沒問題的話，在這裡收下就好："
                 view = _receive_rest_view(bundle_id, origin, pending)
@@ -656,7 +664,10 @@ class BundleDetailSelect(
             for o in self.options
         ]
         reported = set(entry.get("reported") or [])
-        await interaction.edit_original_response(embed=embed, view=bundle_view(self.bundle_id, options, reported=reported))
+        view = bundle_view(self.bundle_id, options, reported=reported)
+        if view and task_id not in reported:
+            TaskUploadButton.add_if_open(view, task)
+        await interaction.edit_original_response(embed=embed, view=view)
 
 
 class BundleReceiveButton(
@@ -705,10 +716,11 @@ async def receive_bundle(interaction: discord.Interaction, bundle_id: str, messa
             task = await repositories.resolve_split_task(task, artist.page_id)
         except Exception:
             logger.exception("全部收到：讀取任務失敗：%s", task_id)
-            continue
+            await interaction.followup.send("有任務暫時讀不到，請稍後再按一次「全部收到」。", ephemeral=True)
+            return 0
         if task is None or artist.page_id not in task.artist_page_ids:
             continue
-        if task_id in reported_ids or not task.discord_visible:
+        if task_id in reported_ids or task.page_id in reported_ids or not task.discord_visible:
             reported.append(task)  # 這筆已經回報問題退回控方（Discord 顯示被取消），不能再記成收到
             continue
         if task_notifications.can_acknowledge(task):
@@ -732,8 +744,8 @@ async def receive_bundle(interaction: discord.Interaction, bundle_id: str, messa
         )
         return 0
     if entry is not None:
-        entry["received"] = [task.page_id for task in mine]
-        entry["reported"] = [task.page_id for task in reported]
+        entry["received"] = [task_bundle.message_task_id(task, entry) for task in mine]
+        entry["reported"] = [task_bundle.message_task_id(task, entry) for task in reported]
         notification_log.persist()
     try:
         if (entry or {}).get("kind") == task_bundle.KIND_BRIEFING:
@@ -1056,7 +1068,7 @@ async def send_task_notifications(
                         task_notifications.assignment_notification_message(task, name=call)
                         if artist_kind == task_bundle.KIND_ASSIGNMENT else task_notifications.notification_message(task, name=call)
                     )
-                    await send_task_dm(user, task.page_id, content, client=bot)
+                    await send_task_dm(user, task.page_id, content, client=bot, task=task)
                 else:
                     await send_bundle_dm(bot, user, artist_kind, group)
             except Exception:
@@ -1282,7 +1294,7 @@ class TasksCog(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @is_admin()
     async def task_overview(self, interaction: discord.Interaction):
-        if not await channel_guard.ensure_admin_channel(interaction):
+        if not await channel_guard.ensure_admin_task_channel(interaction):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:

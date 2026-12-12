@@ -57,6 +57,10 @@ class BriefingDetailSelect(
         values = (interaction.data or {}).get("values") or []
         task_id = values[0] if values else ""
         task = await repositories.get_task(task_id) if task_id and task_id != "none" else None
+        if task and task.child_task_page_ids:
+            artist = await repositories.find_artist_by_discord_id(interaction.user.id)
+            if artist and artist.page_id in task.artist_page_ids:
+                task = await repositories.resolve_split_task(task, artist.page_id, brief=False)
         if task is None or not await _can_view(interaction.user.id, task):
             await interaction.followup.send("❌ 找不到這筆任務，可能已經結案。用 `/我的任務` 看最新清單。", ephemeral=True)
             return
@@ -79,10 +83,12 @@ class BriefingDetailSelect(
             # 收到之後仍可回報問題（M3-27）：藝人每天看早報，展開某一筆時就能說這筆不行。
             # 一律顯示（2026-10-23 UAT）：已交件、已回報的按了會說明原因，不再讓按鈕無聲消失
             entry = daily_briefing.briefing_for(notification_log.shared(), interaction.user.id) or {}
-            if task.page_id not in (entry.get("reported") or []):
+            if task_bundle.message_task_id(task, entry) not in (entry.get("reported") or []):
                 from cogs.tasks_artist import TaskConcernButton
+                from cogs.submissions import TaskUploadButton
 
                 view.add_item(TaskConcernButton(task.page_id, "這筆不行"))
+                TaskUploadButton.add_if_open(view, task)
         await interaction.edit_original_response(embed=embed, view=view)
 
 
@@ -173,7 +179,6 @@ async def ack_briefing(interaction: discord.Interaction, day_code: str, message,
             logger.warning("早報無法收合：%s", day_code)
     artist_page_id = entry.get("artist_page_id", "")
     artist_name = entry.get("artist_name", "")
-    daily_briefing.record_ack(state, task_ids, artist_page_id, day)
     entry["acked_at"] = now.isoformat()
     notification_log.persist()
     labels = entry.get("stage_labels") or {}
@@ -182,9 +187,15 @@ async def ack_briefing(interaction: discord.Interaction, day_code: str, message,
             labels.get(task_id) or daily_briefing.ACK_STAGE, now, artist_name,
         )
         try:
-            await repositories.append_reminder_ack_line(task_id, line)
+            source = await repositories.get_task_brief(task_id)
+            target = await repositories.resolve_split_task(source, artist_page_id)
+            if not target or artist_page_id not in target.artist_page_ids:
+                continue
+            await repositories.append_reminder_ack_line(target.page_id, line)
+            daily_briefing.record_ack(state, [target.page_id], artist_page_id, day)
         except Exception:
             logger.exception("早報確認寫入 Notion 失敗：%s", task_id)
+    notification_log.persist()
     await audit.log_event(
         event_name=f"藝人確認每日早報｜{artist_name}",
         action_type="更新", operator=artist_name, discord_user_id=str(interaction.user.id),
@@ -221,8 +232,9 @@ async def mark_reported(interaction: discord.Interaction, message, task: reposit
             return 0
         daily_briefing.remember_briefing(state, interaction.user.id, entry)
     reported = list(entry.get("reported") or [])
-    if task.page_id not in reported:
-        reported.append(task.page_id)
+    source_id = task_bundle.message_task_id(task, entry)
+    if source_id not in reported:
+        reported.append(source_id)
     entry["reported"] = reported
     notification_log.persist()
     remaining = [tid for tid in entry.get("task_ids") or [] if tid not in reported]

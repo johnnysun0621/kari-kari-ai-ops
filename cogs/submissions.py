@@ -3,6 +3,8 @@ import json
 import logging
 import re
 import asyncio
+from functools import cached_property
+from weakref import WeakValueDictionary
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -122,6 +124,7 @@ def reusable_drive_upload(
         "folder_base_id": entry["folder_base_id"],
         "folder_path": list(entry.get("folder_path") or []),
         "folder_url": entry["folder_url"],
+        "previous_url": entry.get("previous_url", ""),
     }
 
 
@@ -145,6 +148,7 @@ def remember_drive_upload(
         "folder_base_id": pending.folder_base_id,
         "folder_path": pending.folder_path,
         "folder_url": pending.folder_url,
+        "previous_url": pending.task.latest_submission_url,
     }
     return cleaned
 
@@ -179,6 +183,7 @@ class PendingFileSubmission:
     folder_path: list[str] = field(default_factory=list)
     folder_url: str = ""
     attachments: list[discord.Attachment] = field(default_factory=list)
+    verifying: bool = False
 
     def is_expired(self, now: datetime) -> bool:
         return now > self.expires_at
@@ -382,90 +387,71 @@ async def _resolve_submission_target(
     artist: repositories.Artist,
     now: datetime,
 ) -> tuple[tuple[str, list[str]] | None, str]:
-    """Resolve an artist task archive target, creating the artist zone from the company root when needed."""
-    project_name = None
-    if not task.drive_folder_url:
-        try:
-            project_name = await repositories.task_project_name(task)
-        except Exception:
-            # 讀不到專案就不要猜：落到「未分專案」會把檔案放錯地方，寧可請藝人稍後再試。
-            logger.exception("讀取任務專案名稱失敗，暫不建立 Drive 資料夾：%s", task.page_id)
+    """只回傳精確的作業夾 ID，不靠同名路徑二次尋找，也不回退到藝人專區。"""
+    if task.drive_folder_url:
+        folder_id = drive_archive.extract_drive_folder_id(task.drive_folder_url)
+        if not folder_id:
             return None, ""
-    target = drive_archive.resolve_archive_target(task, artist.drive_folder_url, now, project_name)
-    if target is not None:
-        base_folder_id, path_segments = target
-        if path_segments and not task.drive_folder_url:
-            try:
-                task_folder = await drive_api.ensure_folder_path(
-                    base_folder_id=base_folder_id,
-                    path_segments=path_segments,
-                )
-                task_folder_url = str(task_folder.get("webViewLink") or "")
-                # A Task has one Google Drive Folder field. Only write it when
-                # the task belongs to one artist; multi-artist tasks have one
-                # separate task folder under each artist's Drive zone.
-                if task_folder_url and len(task.artist_page_ids) == 1:
-                    try:
-                        await repositories.set_task_drive_folder(
-                            task.page_id, task_folder_url
-                        )
-                        task.drive_folder_url = task_folder_url
-                    except Exception:
-                        logger.exception(
-                            "回寫 Task Google Drive Folder 失敗：%s", task.page_id
-                        )
-                elif task_folder_url:
-                    try:
-                        await repositories.append_task_drive_folder_link(
-                            task.page_id, artist.name, task_folder_url
-                        )
-                    except Exception:
-                        logger.exception(
-                            "回寫多人 Task Drive 資料夾索引失敗：%s", task.page_id
-                        )
-                return target, task_folder_url
-            except Exception:
-                logger.exception("建立任務 Drive 資料夾失敗：%s", task.page_id)
-        return target, artist.drive_folder_url
-    root_id = config.get_tenant().drive_root_folder_id
-    if not root_id or not drive_api.is_configured():
-        return None, ""
+        return (folder_id, []), task.drive_folder_url
     try:
-        zone = await drive_api.ensure_folder_path(
-            base_folder_id=root_id,
-            path_segments=[artist.name.strip()],
-        )
-    except Exception:
-        logger.exception("建立藝人 Drive 專區失敗：%s", artist.name)
-        return None, ""
-    zone_id = str(zone.get("id") or "")
-    zone_url = str(zone.get("webViewLink") or "")
-    if not zone_id:
-        return None, ""
-    task_path = drive_archive.archive_path_for_submission(task, now, project_name)
-    try:
-        task_folder = await drive_api.ensure_folder_path(
-            base_folder_id=zone_id,
-            path_segments=task_path,
-        )
-        task_folder_url = str(task_folder.get("webViewLink") or "")
-    except Exception:
-        logger.exception("建立任務 Drive 資料夾失敗：%s", task.page_id)
-        task_folder_url = ""
-    if task_folder_url and len(task.artist_page_ids) == 1:
-        try:
-            await repositories.set_task_drive_folder(task.page_id, task_folder_url)
-            task.drive_folder_url = task_folder_url
-        except Exception:
-            logger.exception("回寫 Task Google Drive Folder 失敗：%s", task.page_id)
-    elif task_folder_url:
-        try:
-            await repositories.append_task_drive_folder_link(
-                task.page_id, artist.name, task_folder_url
+        project_name = await repositories.task_project_name(task)
+        zone_id = drive_archive.extract_drive_folder_id(artist.drive_folder_url)
+        if not zone_id:
+            root_id = config.get_tenant().drive_root_folder_id
+            if not root_id or not drive_api.is_configured():
+                return None, ""
+            zone = await drive_api.ensure_folder_path(
+                base_folder_id=root_id, path_segments=[artist.name.strip()],
             )
+            zone_id = zone["id"]
+        folder = await drive_api.ensure_folder_path(
+            base_folder_id=zone_id,
+            path_segments=drive_archive.archive_path_for_submission(task, now, project_name),
+            task_key=task.page_id.replace("-", ""),
+        )
+        folder_id = folder["id"]
+        folder_url = folder.get("webViewLink") or f"https://drive.google.com/drive/folders/{folder_id}"
+    except Exception:
+        logger.exception("建立作業 Drive 資料夾失敗：%s", task.page_id)
+        return None, ""
+    try:
+        if len(task.artist_page_ids) == 1:
+            await repositories.set_task_drive_folder(task.page_id, folder_url)
+            task.drive_folder_url = folder_url
+        else:
+            await repositories.append_task_drive_folder_link(task.page_id, artist.name, folder_url)
+    except Exception:
+        logger.exception("回寫 Task Google Drive Folder 失敗：%s", task.page_id)
+    return (folder_id, []), folder_url
+
+
+async def prepare_submission_folder(
+    task: repositories.TaskItem, artist: repositories.Artist, now: datetime,
+) -> dict:
+    """正常交件和散檔補登共用。只有交過才分版，僅開過入口不算。"""
+    submitted = bool(task.latest_submission_url) or task.status in {"待審核", "需修改"}
+    if not submitted:
+        submitted = bool(await repositories.get_submissions_for_task(task.page_id))
+    existing_folder = bool(task.drive_folder_url)  # 先記下：建新夾時 _resolve_submission_target 會回寫這個欄位
+    target, url = await _resolve_submission_target(task, artist, now)
+    if not target:
+        raise RuntimeError("找不到作業資料夾")
+    folder_id, _ = target
+    if not submitted:
+        if not existing_folder:
+            return {"id": folder_id, "webViewLink": url}  # 剛用任務標記建立／找到的夾
+        # 任務原本就有的夾（舊程式開入口時建的、營運填的）沒有任務標記：補上，散檔偵測才不會把首版當成散檔。
+        # 補不上（權限不足等）就另開 ver.1，名稱本身會被散檔偵測跳過。
+        try:
+            await drive_api.tag_task_folder(folder_id, task.page_id.replace("-", ""))
+            return {"id": folder_id, "webViewLink": url}
         except Exception:
-            logger.exception("回寫多人 Task Drive 資料夾索引失敗：%s", task.page_id)
-    return ((zone_id, task_path), task_folder_url or zone_url)
+            logger.warning("作業夾補任務標記失敗，首版改放 ver.1：%s", folder_id, exc_info=True)
+            return await drive_api.ensure_folder_path(base_folder_id=folder_id, path_segments=["ver.1"])
+    return await drive_api.ensure_next_version_folder(
+        base_folder_id=folder_id, parent_path_segments=[], name_prefix="ver.",
+    )
+
 
 
 def drive_folder_submission_summary(files: list[dict]) -> tuple[str, str, float]:
@@ -552,7 +538,7 @@ def review_submission_detail_text(submission: repositories.SubmissionItem) -> st
     if submission.url:
         lines.append(f"Notion 提交頁：{submission.url}")
     lines.append(f"關聯任務：{task_links_text(submission.task_page_ids)}")
-    lines.append("請選擇結果；送出審核後可再附批改檔給藝人。")
+    lines.append("「退回」和「需修改」都必須重交。只有建議、不必重交時，選「通過」並填回饋。送出後可再附批改檔。")
     return "\n".join(lines)
 
 
@@ -584,8 +570,8 @@ def review_dm_text(
     task = task_name or submission.name
     header = {
         "通過": f"🎉 **{who}「{task}」通過了！**",
-        "需修改": f"🛠 **{who}「{task}」公司給了一些修改建議**",
-        "退回": f"↩️ **{who}「{task}」這次先退回了**",
+        "需修改": f"🛠 **{who}「{task}」需修改，請修改後重交。**",
+        "退回": f"↩️ **{who}「{task}」已退回，請重新交件。**",
     }.get(result, f"審核結果：{result}｜**{task}**")
     lines = [header]
     if ritsu_line:
@@ -653,7 +639,8 @@ def review_feedback_file_dm_text(
 
 def submit_task_option_description(task: repositories.TaskItem, now: datetime) -> str:
     """Select option 描述：任務類型與期限。提交一律是上傳檔案到公司 Drive（M4-03）。"""
-    return f"{task.task_type or '任務'}｜{ui_text.deadline_text(task, now)}"[:100]
+    prefix = "已交待審，可補交新版｜" if task.status == "待審核" else ""
+    return f"{prefix}{task.task_type or '任務'}｜{ui_text.deadline_text(task, now)}"[:100]
 
 
 def _teacher_requirement_text(task: repositories.TaskItem) -> str:
@@ -673,7 +660,7 @@ def submit_task_intro_text(
         "",
     ]
     task_lines = [
-        f"・{task.name}｜{task.task_type or '任務'}｜{ui_text.deadline_text(task, now)}"
+        f"・{task.name}｜{submit_task_option_description(task, now)}"
         f"{_teacher_requirement_text(task)}"
         for task in tasks
     ]
@@ -759,7 +746,6 @@ async def record_folder_submission(
         content = f"{note}\n{content}"
     if file_links:
         content += f"\n檔案連結：{file_links}"
-    await repositories.mark_previous_submissions_not_latest(task.page_id)
     submission_page = await repositories.create_submission(
         task,
         artist,
@@ -773,6 +759,7 @@ async def record_folder_submission(
     )
     submission_url = submission_page.get("url", "")
     await repositories.set_task_under_review(task.page_id, submission_url)
+    await repositories.mark_previous_submissions_not_latest(task.page_id, keep_id=submission_page["id"])
     try:
         save_drive_upload_state(forget_drive_upload(load_drive_upload_state(), discord_user_id, task.page_id))
     except OSError:
@@ -815,25 +802,16 @@ async def _archive_file_submission_batch(
             return False, size_error
     now = datetime.now(config.get_tenant().tz)
     if not base_folder_id:
-        target, _ = await _resolve_submission_target(task, artist, now)
-        if target is None:
-            return False, (
-                "❌ 無法建立公司的指定 Drive 資料夾，請聯絡營運確認 Drive 設定；"
-                "請聯絡營運確認公司 Drive 設定。"
-            )
-        base_folder_id, task_path = target
         try:
-            folder, folder_path = await _ensure_next_version_folder(
-                base_folder_id=base_folder_id,
-                parent_path=task_path,
-                item_name=task.name,
-                created_at=now,
-            )
-            folder_url = str(folder.get("webViewLink") or "")
+            folder = await prepare_submission_folder(task, artist, now)
+            base_folder_id = folder["id"]
+            folder_path = []
+            folder_url = folder.get("webViewLink") or f"https://drive.google.com/drive/folders/{base_folder_id}"
         except Exception:
-            logger.exception("建立版本化提交資料夾失敗")
+            logger.exception("建立提交資料夾失敗")
             return False, "❌ 無法建立提交資料夾，請稍後再試。"
-    folder_path = folder_path or [submission_folder_name(task.name, now)]
+    if folder_path is None:
+        folder_path = [submission_folder_name(task.name, now)]
     if not folder_url:
         try:
             folder = await drive_api.ensure_folder_path(
@@ -879,7 +857,6 @@ async def _archive_file_submission_batch(
     file_ids = "、".join(item["resource"].get("id", "") for item in uploaded_files if item["resource"].get("id"))
     file_summary = f"本次提交共 {len(uploaded_files)} 個檔案：{file_names}"
     try:
-        replaced = await repositories.mark_previous_submissions_not_latest(task.page_id)
         submission_page = await repositories.create_submission(
             task, artist,
             submit_type="檔案",
@@ -892,6 +869,7 @@ async def _archive_file_submission_batch(
         await repositories.set_task_under_review(
             task.page_id, submission_page.get("url", "")
         )
+        replaced = await repositories.mark_previous_submissions_not_latest(task.page_id, keep_id=submission_page["id"])
     except Exception:
         logger.exception("檔案提交寫入 Notion 失敗")
         return False, f"⚠️ 檔案已上傳到 Drive（{folder_url}），但 Notion 紀錄寫入失敗，請聯絡營運補登。"
@@ -962,6 +940,32 @@ async def _handle_file_submission(
         discord_user_id=interaction.user.id,
     )
     await interaction.followup.send(message, ephemeral=True)
+
+
+class TaskUploadButton(discord.ui.DynamicItem[discord.ui.Button], template=r"task_upload:(?P<task_id>[\w-]+)"):
+    """M4-28：私訊只保留任務 ID，不把 Drive 連結或舊的交件權限放在按鈕上。"""
+
+    def __init__(self, task_id: str):
+        super().__init__(discord.ui.Button(
+            label="交作業", emoji="📤", style=discord.ButtonStyle.primary, custom_id=f"task_upload:{task_id}",
+        ))
+        self.task_id = task_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["task_id"])
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        cog = interaction.client.get_cog("SubmissionsCog")
+        if cog is None:
+            await interaction.response.send_message("小律正在準備交件入口，請稍後再試。", ephemeral=True)
+            return
+        await cog.start_file_upload_wait(interaction, self.task_id, drive_only=True)
+
+    @classmethod
+    def add_if_open(cls, view: discord.ui.View, task: repositories.TaskItem | None) -> None:
+        if task and task.discord_visible and repositories.is_task_submittable(task) and not repositories.hidden_from_task_flows(task):
+            view.add_item(cls(task.page_id))
 
 
 class SubmitTaskSelect(discord.ui.Select):
@@ -1039,14 +1043,14 @@ class LargeFileSubmissionChoiceView(discord.ui.View):
         if self.owner_id is not None and interaction.user.id != self.owner_id:
             await interaction.response.send_message("❌ 這個交件入口是給打開它的那位同學用的喔。", ephemeral=True)
             return
-        await self.cog.complete_drive_folder_submission(interaction)
+        await self.cog.complete_drive_folder_submission(interaction, self.task.page_id, self.folder_url)
 
     @discord.ui.button(label="返回任務選擇", style=discord.ButtonStyle.secondary, emoji="↩️")
     async def back_to_tasks(self, interaction: discord.Interaction, _: discord.ui.Button):
         if self.owner_id is not None and interaction.user.id != self.owner_id:
             await interaction.response.send_message("❌ 這個交件入口是給打開它的那位同學用的喔。", ephemeral=True)
             return
-        await self.cog.return_to_submit_task_list(interaction)
+        await self.cog.return_to_submit_task_list(interaction, self.task.page_id, self.folder_url)
 
 class ReviewFeedbackDriveLinkButton(
     discord.ui.DynamicItem[discord.ui.Button],
@@ -1346,7 +1350,9 @@ class SubmissionsCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.pending_file_submissions: dict[int, PendingFileSubmission] = {}
+        self._opening_upload: set[int] = set()
         self._review_notified: set[str] = set()
+        self._reviewing: set[str] = set()
         self.review_poll_loop.start()
 
     def cog_unload(self):
@@ -1383,7 +1389,7 @@ class SubmissionsCog(commands.Cog):
             await interaction.edit_original_response(
                 content=(
                     "目前沒有開放提交的任務。\n"
-                    "（任務需在 Notion 勾「是否開放提交」且尚未進入審核／結案狀態）"
+                    "（任務需已開放交件且尚未結案，待審核期間可補交新版。）"
                 ),
                 view=SubmitTaskView(self, [], datetime.now(config.get_tenant().tz)),
             )
@@ -1413,18 +1419,44 @@ class SubmissionsCog(commands.Cog):
     async def start_file_upload_wait(
         self,
         interaction: discord.Interaction,
-        task: repositories.TaskItem,
+        task: repositories.TaskItem | str,
         *,
         drive_only: bool = False,
     ) -> None:
-        """選到檔案任務後，在目前頻道等待附件，避免要求藝人跳出或重打指令。"""
+        """清單和通知按鈕共用入口。先確認現在仍可交，並擋同一人連點重開資料夾。"""
         await interaction.response.defer(ephemeral=True, thinking=True)
+        uid = interaction.user.id
+        pending = self.pending_file_submissions.get(uid)
+        if uid in self._opening_upload or (pending and pending.verifying):
+            await interaction.followup.send("小律正在處理上一筆交件，請稍候。", ephemeral=True)
+            return
+        self._opening_upload.add(uid)
+        try:
+            await self._open_upload(interaction, task if isinstance(task, str) else task.page_id, drive_only)
+        except Exception:
+            logger.exception("開啟交件入口失敗")
+            await interaction.followup.send("目前無法開啟交件入口，請稍後再試。", ephemeral=True)
+        finally:
+            self._opening_upload.discard(uid)
+
+    async def _open_upload(self, interaction: discord.Interaction, task_id: str, drive_only: bool) -> None:
         artist = await repositories.find_artist_by_discord_id(interaction.user.id)
         if artist is None:
             await interaction.followup.send(
-                "❌ 找不到你的藝人資料，請聯絡管理者確認 Notion 上的 Discord User ID 設定。",
+                "❌ 找不到你的藝人資料，請聯絡公司確認 Discord 帳號。",
                 ephemeral=True,
             )
+            return
+        task = await repositories.resolve_split_task(await repositories.get_task_brief(task_id), artist.page_id)
+        if not task or not task.discord_visible or artist.page_id not in task.artist_page_ids:
+            await interaction.followup.send("這筆作業目前不在你的清單裡，請用 `/我的任務` 確認。", ephemeral=True)
+            return
+        if not repositories.is_task_submittable(task):
+            if task.status in repositories.INACTIVE_TASK_STATUSES:
+                reason = "這筆作業已結案，無法再交。若需要重開，請聯絡公司。"
+            else:
+                reason = "這筆作業尚未開放交件，請等小律通知或聯絡公司。"
+            await interaction.followup.send(reason, ephemeral=True)
             return
         now = datetime.now(config.get_tenant().tz)
         expires_at = now + timedelta(minutes=_file_upload_wait_minutes())
@@ -1434,25 +1466,21 @@ class SubmissionsCog(commands.Cog):
         folder_path: list[str] = []
         state = load_drive_upload_state()
         reuse = reusable_drive_upload(state, interaction.user.id, task.page_id, now)
+        if reuse and reuse["previous_url"] != task.latest_submission_url:
+            reuse = None
+        target = None
         if reuse is not None:
             created_at = reuse["created_at"]
             folder_base_id = reuse["folder_base_id"]
             folder_path = reuse["folder_path"]
             folder_url = reuse["folder_url"]
             target = (folder_base_id, folder_path)
-        else:
-            target, _ = await _resolve_submission_target(task, artist, now)
-        if reuse is None and target is not None and drive_api.is_configured():
-            base_folder_id, path_segments = target
-            folder_base_id = base_folder_id
+        elif drive_api.is_configured():
             try:
-                folder, folder_path = await _ensure_next_version_folder(
-                    base_folder_id=folder_base_id,
-                    parent_path=path_segments,
-                    item_name=task.name,
-                    created_at=now,
-                )
-                folder_url = folder.get("webViewLink", "")
+                folder = await prepare_submission_folder(task, artist, now)
+                folder_base_id = folder["id"]
+                target = (folder_base_id, [])
+                folder_url = folder.get("webViewLink") or f"https://drive.google.com/drive/folders/{folder_base_id}"
             except Exception:
                 logger.exception("產生大檔 Drive 目標資料夾失敗")
         pending = PendingFileSubmission(
@@ -1469,12 +1497,14 @@ class SubmissionsCog(commands.Cog):
         if folder_url and folder_base_id:
             try:
                 save_drive_upload_state(
-                    remember_drive_upload(state, interaction.user.id, task.page_id, pending, now)
+                    remember_drive_upload(load_drive_upload_state(), interaction.user.id, task.page_id, pending, now)
                 )
             except OSError:
                 logger.exception("記錄 Drive 上傳資料夾失敗")
 
         reuse_note = "↩️ 沿用你上次開的資料夾，先前上傳的檔案都還在。\n" if reuse is not None else ""
+        if task.status == "待審核":
+            reuse_note += "這份已交，正在等審核。補交請放完整新版，按下驗證成功後才換版，老師只審最新版。\n"
         upload_intro = f"📁 **{task.name}**\n{reuse_note}請將檔案上傳至下方指定資料夾。\n\n"
         upload_controls = (
             "上傳完成後：\n"
@@ -1499,13 +1529,15 @@ class SubmissionsCog(commands.Cog):
             ephemeral=True,
         )
 
-    async def return_to_submit_task_list(self, interaction: discord.Interaction) -> None:
+    async def return_to_submit_task_list(self, interaction: discord.Interaction, task_id: str, folder_url: str) -> None:
         """取消尚未完成的 Drive 提交，回到可提交任務清單。"""
         await interaction.response.defer(ephemeral=True, thinking=True)
-        self.pending_file_submissions.pop(interaction.user.id, None)
+        pending = self.pending_file_submissions.get(interaction.user.id)
+        if pending and pending.task.page_id == task_id and pending.folder_url == folder_url and not pending.verifying:
+            self.pending_file_submissions.pop(interaction.user.id, None)
         await self.edit_submit_task_list(interaction)
 
-    async def complete_drive_folder_submission(self, interaction: discord.Interaction) -> None:
+    async def complete_drive_folder_submission(self, interaction: discord.Interaction, task_id: str, folder_url: str) -> None:
         """驗證指定資料夾的新檔案，成功後建立一筆檔案提交。"""
         await interaction.response.defer(ephemeral=True, thinking=True)
         pending = self.pending_file_submissions.get(interaction.user.id)
@@ -1515,6 +1547,20 @@ class SubmissionsCog(commands.Cog):
                 ephemeral=True,
             )
             return
+        if (pending.task.page_id, pending.folder_url) != (task_id, folder_url):
+            await interaction.followup.send("這是舊的交件入口，請回到「我的任務」重新選擇這份作業。", ephemeral=True)
+            return
+        if pending.verifying or interaction.user.id in self._opening_upload:
+            await interaction.followup.send("這份作業正在確認中，請稍候。", ephemeral=True)
+            return
+        pending.verifying = True
+        try:
+            async with self.task_lock(pending.task.page_id):
+                await self._verify_folder(interaction, pending)
+        finally:
+            pending.verifying = False
+
+    async def _verify_folder(self, interaction: discord.Interaction, pending: PendingFileSubmission) -> None:
         folder_id = drive_archive.extract_drive_folder_id(pending.folder_url)
         if not folder_id:
             await interaction.followup.send(
@@ -1545,15 +1591,25 @@ class SubmissionsCog(commands.Cog):
             )
             return
         try:
+            current = await repositories.get_task_brief(pending.task.page_id)
+            current = await repositories.resolve_split_task(current, pending.artist.page_id)
+            if (self.pending_file_submissions.get(interaction.user.id) is not pending
+                    or not current or pending.artist.page_id not in current.artist_page_ids
+                    or current.page_id != pending.task.page_id
+                    or current.latest_submission_url != pending.task.latest_submission_url
+                    or not current.discord_visible or not repositories.is_task_submittable(current)):
+                await interaction.followup.send("交件入口或任務狀態已變更，請回到「我的任務」確認。", ephemeral=True)
+                return
             recorded = await record_folder_submission(
-                interaction.client, pending.task, pending.artist, files, pending.folder_url,
+                interaction.client, current, pending.artist, files, pending.folder_url,
                 discord_user_id=interaction.user.id,
             )
         except Exception:
             logger.exception("Drive 資料夾提交寫入 Notion 失敗")
             await interaction.followup.send("❌ 小律有看到你的檔案，但記到 Notion 時失敗了，請聯絡公司幫忙確認。", ephemeral=True)
             return
-        self.pending_file_submissions.pop(interaction.user.id, None)
+        if self.pending_file_submissions.get(interaction.user.id) is pending:
+            self.pending_file_submissions.pop(interaction.user.id, None)
         await interaction.followup.send(
             f"✅ 已驗證 Drive 資料夾並提交：**{pending.task.name}**\n"
             f"檔案數：{len(files)}｜{recorded['names']}\n"
@@ -1970,6 +2026,19 @@ class SubmissionsCog(commands.Cog):
                 return task.name
         return submission.name
 
+    @cached_property
+    def _task_locks(self):
+        return WeakValueDictionary()
+
+    def task_lock(self, task_id: str) -> asyncio.Lock:
+        return self._task_locks.setdefault(task_id.replace("-", ""), asyncio.Lock())
+
+    async def _is_current(self, submission: repositories.SubmissionItem) -> bool:
+        if not submission.latest or not submission.task_page_ids:
+            return False
+        task = await repositories.get_task_brief(submission.task_page_ids[0])
+        return bool(task and (not task.latest_submission_url or task.latest_submission_url == submission.url))
+
     async def complete_discord_review(
         self,
         interaction: discord.Interaction,
@@ -1978,6 +2047,35 @@ class SubmissionsCog(commands.Cog):
         feedback: str,
         *,
         revision_days: int | None = None,
+    ) -> None:
+        # 同一個 Bot 內兩位審核人同時送出，只接受第一筆。舊視窗也要再確認最新版。
+        if submission.page_id in self._reviewing:
+            await interaction.followup.send("這筆交件正在審核中，請稍後重新整理。", ephemeral=True)
+            return
+        self._reviewing.add(submission.page_id)
+        try:
+            async with self.task_lock(next(iter(submission.task_page_ids), "")):
+                await self._review_current(interaction, submission, result, feedback, revision_days)
+        finally:
+            self._reviewing.discard(submission.page_id)
+
+    async def _review_current(self, interaction, submission, result, feedback, revision_days):
+        try:
+            current = await repositories.get_submission(submission.page_id)
+            valid = (current and current.status == "待審核" and current.task_page_ids == submission.task_page_ids
+                     and await self._is_current(current))
+        except NotionAPIError:
+            logger.exception("審核前無法確認最新版：%s", submission.page_id)
+            await interaction.followup.send("無法確認交件狀態，請稍後重新開啟審核清單。", ephemeral=True)
+            return
+        if not valid:
+            await interaction.followup.send("這筆已審核、已移除或不是最新版，請重新開啟審核清單。", ephemeral=True)
+            return
+        await self._apply_review(interaction, current, result, feedback, revision_days)
+
+    async def _apply_review(
+        self, interaction: discord.Interaction, submission: repositories.SubmissionItem,
+        result: str, feedback: str, revision_days: int | None,
     ) -> None:
         now = datetime.now(config.get_tenant().tz)
         reviewer = f"{interaction.user.display_name}｜{interaction.user.id}"
@@ -2053,36 +2151,45 @@ class SubmissionsCog(commands.Cog):
                 continue
             if submission.status not in REVIEW_RESULTS:
                 continue
-            feedback = submission.review_feedback
-            reviewer = submission.reviewer or "老師／公司"
-            try:
-                revision_deadline = await self._update_review_task_status(submission, submission.status)
-                sent = await self._notify_review_result(
-                    submission,
-                    result=submission.status,
-                    feedback=feedback,
-                    reviewer=reviewer,
-                    revision_deadline=revision_deadline,
-                )
-                self._review_notified.add(submission.page_id)
+            async with self.task_lock(next(iter(submission.task_page_ids), "")):
                 try:
-                    await repositories.mark_submission_review_notified(
-                        submission.page_id,
-                        source=submission.review_source or "Notion",
-                        notified_at=datetime.now(config.get_tenant().tz),
-                    )
-                except NotionAPIError:
-                    logger.exception("審核通知時間回寫失敗，請確認 Submissions 審核欄位已建立")
-                await audit.log_event(
-                    event_name=f"審核結果通知｜{submission.name}",
-                    # 「提醒」是 Notion 操作類型既有的選項；寫沒有的值 Notion 會自動新增，
-                    # 會讓下拉多出未定義選項，也讓同類事件散在兩個名字下。
-                    action_type="提醒", operator="System", source="Notion",
-                    target_db="Submissions & File Index", target_url=submission.url,
-                    after=f"{submission.status}｜通知 {sent} 位藝人",
-                )
-            except Exception:
-                logger.exception("審核結果通知失敗（submission=%s）", submission.page_id)
+                    current = await repositories.get_submission(submission.page_id)
+                    if (not current or current.review_notified_at or current.status not in REVIEW_RESULTS
+                            or current.task_page_ids != submission.task_page_ids or not await self._is_current(current)
+                            or not repositories.review_submission_ready_for_auto_notify(current)):
+                        continue
+                    await self._send_pending_review(current)
+                except Exception:
+                    logger.exception("審核結果通知失敗（submission=%s）", submission.page_id)
+
+    async def _send_pending_review(self, submission):
+        feedback = submission.review_feedback
+        reviewer = submission.reviewer or "老師／公司"
+        revision_deadline = await self._update_review_task_status(submission, submission.status)
+        sent = await self._notify_review_result(
+            submission,
+            result=submission.status,
+            feedback=feedback,
+            reviewer=reviewer,
+            revision_deadline=revision_deadline,
+        )
+        self._review_notified.add(submission.page_id)
+        try:
+            await repositories.mark_submission_review_notified(
+                submission.page_id,
+                source=submission.review_source or "Notion",
+                notified_at=datetime.now(config.get_tenant().tz),
+            )
+        except NotionAPIError:
+            logger.exception("審核通知時間回寫失敗，請確認 Submissions 審核欄位已建立")
+        await audit.log_event(
+            event_name=f"審核結果通知｜{submission.name}",
+            # 「提醒」是 Notion 操作類型既有的選項；寫沒有的值 Notion 會自動新增，
+            # 會讓下拉多出未定義選項，也讓同類事件散在兩個名字下。
+            action_type="提醒", operator="System", source="Notion",
+            target_db="Submissions & File Index", target_url=submission.url,
+            after=f"{submission.status}｜通知 {sent} 位藝人",
+        )
 
     @review_poll_loop.before_loop
     async def before_review_poll(self):
@@ -2092,7 +2199,7 @@ class SubmissionsCog(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     @is_admin()
     async def review_submission(self, interaction: discord.Interaction):
-        if not await channel_guard.ensure_admin_channel(interaction):
+        if not await channel_guard.ensure_admin_task_channel(interaction):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:

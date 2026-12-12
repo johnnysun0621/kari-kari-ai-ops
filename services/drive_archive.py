@@ -5,8 +5,8 @@
     總資料夾/
     <藝人>專區/                       ← Artists.Google Drive 資料夾 存專區連結
         <專案名稱>/                   ← 任務「關聯專案」的專案名稱；沒掛專案 → 未分專案
-            <YYYY.MM.DD_任務名稱>/
-                <任務名稱_YYYY.MM.DD_ver.N>/
+            <任務名稱>/                  ← 第一次直接放這裡，舊夾原樣沿用
+                ver.2/、ver.3/ ...
                 老師回饋/老師回饋_YYYY.MM.DD_ver.N/
 
 為什麼改看專案：任務類型大多沒填（2026-10-13 實撈 173 筆中 107 筆），而且客戶會把
@@ -55,16 +55,9 @@ def task_folder_name(
     task: "repositories.TaskItem",
     fallback_date: datetime | None = None,
 ) -> str:
-    """Return a date-first task folder name without exposing an internal ID."""
-    name = re.sub(r"[\\/:*?\"<>|\r\n\t]+", "_", task.name or "未命名任務")
-    name = re.sub(r"\s+", " ", name).strip(" ._") or "未命名任務"
-    if task.end:
-        date_label = f"截止{task.end.strftime('%Y-%m-%d')}"
-    else:
-        date_value = task.created_at or fallback_date or datetime.now()
-        date_label = f"建立{date_value.strftime('%Y-%m-%d')}"
-    date_value = date_label.removeprefix("截止").removeprefix("建立")
-    return f"{date_value.replace('-', '.')}_{name[:70].rstrip(' ._')}"
+    """只清理任務名稱，不再加日期；同名靠 Drive 的任務標記區分。"""
+    return _safe_versioned_folder_item(task.name, "未命名任務")
+
 
 
 def _safe_versioned_folder_item(value: str, fallback: str = "未命名項目") -> str:
@@ -81,6 +74,11 @@ def versioned_folder_prefix(item_name: str, created_at: datetime) -> str:
 
 def next_versioned_folder_name(existing_names: list[str], prefix: str) -> str:
     """Choose the next numeric version among sibling folders sharing a prefix."""
+    if prefix == "ver.":
+        # 舊的「作業_日期_ver.N」也要接續編號，首版就是作業夾本身。
+        highest = max((int(m[1]) for name in existing_names
+                       if (m := re.search(r"(?:^|_)ver\.([0-9]+)$", name))), default=1)
+        return f"ver.{max(1, highest) + 1}"
     versions: list[int] = []
     for name in existing_names:
         if not name.startswith(prefix):
@@ -96,7 +94,7 @@ def archive_path_for_submission(
     now: datetime,
     project_name: str | None = None,
 ) -> list[str]:
-    """回傳專區底下的任務資料夾路徑，例如 ["方晨2610 (發文）", "2026.10.16_提供稿件"]。
+    """回傳專區底下的任務資料夾路徑，例如 ["方晨2610 (發文）", "提供稿件"]。
 
     呼叫端負責：任務有 Google Drive Folder 時不呼叫這裡（直接用任務指定夾）。
     """
