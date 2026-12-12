@@ -96,3 +96,20 @@ def test_cog_classes_never_read_unset_self_attributes():
             if attr not in available and not hasattr(cls, attr):
                 problems.append(f"{module}.{node.name} 第 {lineno} 行讀 self.{attr}，但從來沒有設定")
     assert not problems, "\n".join(problems)
+
+
+def test_cog_不能重複定義同名方法():
+    """同一個 class 裡同名方法寫兩次，後面那個會靜默蓋掉前面（2026-12-12：CourseQACog 兩個 cog_unload，記憶 loop 卸載不會停）。"""
+    import ast
+    from pathlib import Path
+    dupes = []
+    for path in Path("cogs").glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ClassDef):
+                seen = set()
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.decorator_list:
+                        if item.name in seen:
+                            dupes.append(f"{path.name}:{node.name}.{item.name}")
+                        seen.add(item.name)
+    assert dupes == []

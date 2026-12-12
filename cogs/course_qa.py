@@ -272,9 +272,6 @@ class CourseQACog(commands.Cog):
         self.bot.add_view(StartXiaolu(self))
         self._panel_task = asyncio.create_task(self._ensure_panel())
 
-    async def cog_unload(self):
-        self.memory_loop.cancel()
-
     @tasks.loop(minutes=30)
     async def memory_loop(self):
         """小律記憶（M6-11）：每天 SUMMARY_HOUR 點後整理一次；每週一 WEEKLY_REPORT_HOUR 點後發週報。"""
@@ -477,6 +474,8 @@ class CourseQACog(commands.Cog):
             logger.exception("小律目錄預熱失敗，改用提問時讀取")
 
     def cog_unload(self):
+        # 只能有一個 cog_unload：以前寫了兩個，後面那個蓋掉前面，記憶整理 loop 卸載時不會停（2026-12-12 QA）
+        self.memory_loop.cancel()
         if self._warm_task:
             self._warm_task.cancel()
         if getattr(self, "_panel_task", None):

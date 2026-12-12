@@ -13,7 +13,7 @@ from cogs import channel_guard, paging, ui_text
 from cogs.submissions import TaskUploadButton
 from services.permissions import is_admin
 from services import (
-    audit, notification_log, ops_notice, repositories, ritsu_memory, ritsu_voice, scheduling_sla, task_bundle,
+    audit, notification_log, ops_notice, repositories, ritsu_memory, scheduling_sla, task_bundle,
     task_notifications,
 )
 from services.notion_links import strip_notion_links
