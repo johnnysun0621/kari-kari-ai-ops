@@ -713,8 +713,20 @@ def _to_artist(page: dict) -> Artist:
         discord_user_id=_read_rich_text(page, "Discord User ID").strip(),
         status=_read_select(page, "合約狀態"),
         drive_folder_url=_read_url(page, "Google Drive 資料夾"),
-        role=(_read_select(page, ARTIST_ROLE_PROPERTY) or ROLE_ARTIST).strip() or ROLE_ARTIST,
+        role=_artist_role(page),
     )
+
+
+_warned_roles: set[str] = set()
+
+
+def _artist_role(page: dict) -> str:
+    """讀「身分」；不認得的選項（例如打成「老師兼同仁」）當藝人，但記一次警告，不然會靜默被算進時間收集。"""
+    role = (_read_select(page, ARTIST_ROLE_PROPERTY) or "").strip() or ROLE_ARTIST
+    if role != ROLE_ARTIST and role not in NON_PERFORMER_ROLES and role not in _warned_roles:
+        _warned_roles.add(role)
+        logger.warning("Artists「身分」有不認得的選項「%s」，先當成藝人。請改成：藝人／同仁／老師", role)
+    return role
 
 
 def is_performer(artist) -> bool:

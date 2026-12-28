@@ -641,3 +641,19 @@ def test_同一輪又開放交件_藝人只收作業卡(repos):
     course = dataclasses.replace(task("t1"), task_type=repositories.COURSE_TASK_TYPE, open_for_submission=True)
     asyncio.run(tasks_artist.send_task_notifications(bot, [course], artist_kind=task_bundle.KIND_ASSIGNMENT))
     assert len(bot.sent) == 1 and "老師的作業開放囉" in bot.sent[0][1]
+
+
+def test_M7_10_派發卡依身分稱呼_老師叫老師_同仁只叫名字(repos, monkeypatch):
+    """從 send_task_notifications 走到私訊內容（CLAUDE.md 鐵則 9）：老師和同仁不能被叫「同學」。"""
+    from services import ritsu_memory
+
+    monkeypatch.setattr(ritsu_memory, "get", lambda _pid: {})
+    monkeypatch.setitem(ARTISTS, "t9", repositories.Artist(page_id="t9", name="Tony", discord_user_id="900", role="老師"))
+    monkeypatch.setitem(ARTISTS, "s9", repositories.Artist(page_id="s9", name="小葳", discord_user_id="901", role="同仁"))
+    monkeypatch.setitem(ARTISTS, "m9", repositories.Artist(page_id="m9", name="方晨", discord_user_id="902"))
+    bot = FakeBot()
+    send(bot, [task("t1", artists=("t9", "s9", "m9"))])
+    by_user = {uid: content for uid, content, _view in bot.sent}
+    assert by_user["900"].startswith("📌 **Tony老師，有一筆新任務來囉！**")
+    assert by_user["901"].startswith("📌 **小葳，有一筆新任務來囉！**")
+    assert by_user["902"].startswith("📌 **方晨同學，有一筆新任務來囉！**")

@@ -115,3 +115,68 @@ def test_同仁身分組看得到任務頻道和小律_看不到時間管理和�
     assert view("時間管理") is False
     assert view("營運操作") is False
     assert view("營運內部通知") is False
+
+
+def test_身分打錯字當藝人_但記一次警告(caplog):
+    repositories._warned_roles.discard("老師兼同仁")
+    with caplog.at_level("WARNING"):
+        first = repositories._to_artist(page(role="老師兼同仁"))
+        repositories._to_artist(page(name="維仁", role="老師兼同仁"))
+    assert first.role == "老師兼同仁" and repositories.is_performer(first)
+    assert sum("老師兼同仁" in r.message for r in caplog.records) == 1
+
+
+def test_Notion審核的通知說法中性_發給全部審核人():
+    sub = repositories.SubmissionItem(page_id="s", name="週練習｜方晨｜12/20 21:00", status="通過",
+                                      artist_page_ids=["a"], task_page_ids=["t"])
+    text = submissions.co_reviewer_notice(sub, "通過", "", via_notion=True)
+    assert "已經在 Notion 審完" in text and "不用再審" in text
+    reviewers = [SimpleNamespace(name="子喬", discord_user_id="1"), SimpleNamespace(name="小葳", discord_user_id="2")]
+    assert len(submissions.other_reviewers(reviewers, None)) == 2
+
+
+def _review_cog(monkeypatch, reviewer_ids):
+    sent = []
+
+    class User:
+        def __init__(self, uid):
+            self.uid = uid
+
+        async def send(self, content):
+            sent.append((self.uid, content))
+
+    async def fetch_user(uid):
+        return User(str(uid))
+
+    async def task_brief(_tid):
+        return SimpleNamespace(reviewer_page_ids=list(reviewer_ids))
+
+    async def people(ids):
+        directory = {"r1": SimpleNamespace(name="子喬", discord_user_id="1"),
+                     "r2": SimpleNamespace(name="小葳", discord_user_id="2")}
+        return [directory[i] for i in ids if i in directory]
+
+    monkeypatch.setattr(repositories, "get_task_brief", task_brief)
+    monkeypatch.setattr(repositories, "get_people_by_ids", people)
+    cog = submissions.SubmissionsCog.__new__(submissions.SubmissionsCog)
+    cog.bot = SimpleNamespace(fetch_user=fetch_user)
+    return cog, sent
+
+
+SUB = repositories.SubmissionItem(page_id="s", name="週練習｜方晨｜12/20 21:00", status="通過",
+                                  artist_page_ids=["a"], task_page_ids=["t"])
+
+
+def test_Discord審完_只通知另一位審核人(monkeypatch):
+    cog, sent = _review_cog(monkeypatch, ["r1", "r2"])
+    asyncio.run(cog._notify_other_reviewers(SUB, "通過", "", actor_id=1, actor_name="子喬"))
+    assert [uid for uid, _ in sent] == ["2"] and "子喬已經審完" in sent[0][1]
+
+
+def test_Notion審完_兩位以上審核人才發_只有一位不吵(monkeypatch):
+    cog, sent = _review_cog(monkeypatch, ["r1"])
+    asyncio.run(cog._notify_other_reviewers_if_shared(SUB, "通過", "", ""))
+    assert sent == []
+    cog, sent = _review_cog(monkeypatch, ["r1", "r2"])
+    asyncio.run(cog._notify_other_reviewers_if_shared(SUB, "通過", "", ""))
+    assert sorted(uid for uid, _ in sent) == ["1", "2"]

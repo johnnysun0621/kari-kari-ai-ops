@@ -76,18 +76,29 @@ async def notify_submission_reviewers(
             logger.exception("審核人員通知失敗：%s", reviewer.name)
 
 
-def co_reviewer_notice(submission: repositories.SubmissionItem, result: str, reviewer_name: str, feedback: str = "") -> str:
-    """多位審核人時，一人審完通知其他人（李葳 2026-12-21 回覆 B 表 08）：讓其他人知道這筆不用再審。"""
-    lines = [f"📝 **{reviewer_name or '另一位審核人'}已經審完這筆交件，你不用再審了。**",
-             review_target_lines(submission, result)]
+def co_reviewer_notice(
+    submission: repositories.SubmissionItem, result: str, reviewer_name: str, feedback: str = "",
+    *, via_notion: bool = False,
+) -> str:
+    """多位審核人時，一人審完通知其他人（李葳 2026-12-21 回覆 B 表 08）：讓其他人知道這筆不用再審。
+
+    在 Notion 審的話系統不知道是誰按的（審核者欄位常是空的），所以發給全部審核人、用中性的說法，
+    審的人自己收到就當確認。
+    """
+    if via_notion:
+        who = f"（審核者：{reviewer_name}）" if reviewer_name else ""
+        head = f"📝 **這筆交件已經在 Notion 審完了{who}，不用再審。**"
+    else:
+        head = f"📝 **{reviewer_name or '另一位審核人'}已經審完這筆交件，你不用再審了。**"
+    lines = [head, review_target_lines(submission, result)]
     if feedback:
         lines.append(f"回饋：{_clip(feedback, 280)}")
     return "\n".join(lines)
 
 
-def other_reviewers(reviewers: list, actor_discord_id: int | str) -> list:
-    """同一筆任務的其他審核人：有 Discord ID、不是剛審完的人，同一人只算一次。"""
-    seen, out = {str(actor_discord_id)}, []
+def other_reviewers(reviewers: list, actor_discord_id: int | str | None) -> list:
+    """同一筆任務的其他審核人：有 Discord ID、不是剛審完的人（不知道是誰就全部），同一人只算一次。"""
+    seen, out = ({str(actor_discord_id)} if actor_discord_id else set()), []
     for reviewer in reviewers:
         uid = str(getattr(reviewer, "discord_user_id", "") or "").strip()
         if uid and uid not in seen:
@@ -2033,7 +2044,8 @@ class SubmissionsCog(commands.Cog):
         return shown
 
     async def _notify_other_reviewers(
-        self, submission: repositories.SubmissionItem, result: str, feedback: str, actor: discord.abc.User,
+        self, submission: repositories.SubmissionItem, result: str, feedback: str,
+        *, actor_id: int | None = None, actor_name: str = "",
     ) -> int:
         """通知同一筆任務的其他審核人「已經有人審完」。失敗只記 log，不影響審核本身。"""
         sent = 0
@@ -2045,11 +2057,11 @@ class SubmissionsCog(commands.Cog):
                     reviewer_ids += task.reviewer_page_ids
             if not reviewer_ids:
                 return 0
-            reviewers = other_reviewers(await repositories.get_people_by_ids(reviewer_ids), actor.id)
+            reviewers = other_reviewers(await repositories.get_people_by_ids(reviewer_ids), actor_id)
         except Exception:
             logger.exception("讀取其他審核人失敗：%s", submission.page_id)
             return 0
-        message = co_reviewer_notice(submission, result, getattr(actor, "display_name", ""), feedback)
+        message = co_reviewer_notice(submission, result, actor_name, feedback, via_notion=actor_id is None)
         for reviewer in reviewers:
             try:
                 user = await self.bot.fetch_user(int(reviewer.discord_user_id))
@@ -2058,6 +2070,20 @@ class SubmissionsCog(commands.Cog):
             except Exception:
                 logger.exception("通知其他審核人失敗：%s", reviewer.name)
         return sent
+
+    async def _notify_other_reviewers_if_shared(self, submission, result: str, feedback: str, reviewer_name: str) -> None:
+        try:
+            ids: list[str] = []
+            for task_page_id in submission.task_page_ids:
+                task = await repositories.get_task_brief(task_page_id)
+                if task:
+                    ids += task.reviewer_page_ids
+        except Exception:
+            logger.exception("讀取審核人失敗：%s", submission.page_id)
+            return
+        if len(set(ids)) < 2:
+            return
+        await self._notify_other_reviewers(submission, result, feedback, actor_name=reviewer_name)
 
     async def _review_task_name(self, submission: repositories.SubmissionItem) -> str:
         """審核結果私訊用任務名稱（M4-19）；讀不到才退回提交名稱。"""
@@ -2154,7 +2180,10 @@ class SubmissionsCog(commands.Cog):
             revision_deadline=revision_deadline,
         )
         self._review_notified.add(submission.page_id)
-        await self._notify_other_reviewers(submission, result, feedback, interaction.user)
+        await self._notify_other_reviewers(
+            submission, result, feedback, actor_id=interaction.user.id,
+            actor_name=getattr(interaction.user, "display_name", ""),
+        )
         await audit.log_event(
             event_name=f"審核提交｜{submission.name}",
             action_type="審核", operator=interaction.user.display_name,
@@ -2220,6 +2249,8 @@ class SubmissionsCog(commands.Cog):
             revision_deadline=revision_deadline,
         )
         self._review_notified.add(submission.page_id)
+        # Notion 審核也通知審核人（B 表 08）；只有一位審核人時就是發給他本人當確認，所以至少要兩位才發
+        await self._notify_other_reviewers_if_shared(submission, submission.status, feedback, submission.reviewer or "")
         try:
             await repositories.mark_submission_review_notified(
                 submission.page_id,
