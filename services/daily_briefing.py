@@ -115,7 +115,7 @@ def handled_line(received: int, reported: int, name: str = "") -> str:
     """早報第一段處理完、換成提醒時，最上面那行：剛剛做了什麼（M3-29 第五版、M3-30 小律的口吻）。"""
     parts = []
     if received:
-        thanks = f"，謝謝{name}同學！" if name else "，謝謝你！"
+        thanks = f"，謝謝{name}！" if name else "，謝謝你！"
         parts.append(f"✅ 已確認收到 {received} 筆任務{thanks}")
     if reported:
         parts.append(f"⚠️ {reported} 筆小律已轉告公司")

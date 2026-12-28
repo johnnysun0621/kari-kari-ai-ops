@@ -3,9 +3,9 @@ title: Notion 欄位對照
 audience: eng
 order: 6
 section: 參考資料
-rules: [M7-05, M3-33, M4-25]
+rules: [M7-05, M3-33, M4-25, M7-10]
 summary: 九個資料庫中程式會讀寫的欄位、型別、誰寫、用在哪；Drive 路徑規則
-updated: 2026-12-02
+updated: 2026-12-28
 ---
 
 # Notion 欄位對照
@@ -61,7 +61,7 @@ updated: 2026-12-02
 
 | 資料庫 | 程式用到的欄位 |
 |---|---|
-| Artists | 藝人名稱（title）、Discord User ID、合約狀態（未簽／暫停／封存 視為不可排課、不能用小律）、Google Drive 資料夾 |
+| Artists | 藝人名稱（title）、Discord User ID、合約狀態（未簽／暫停／封存 視為不可排課、不能用小律）、身分（select，選填：同仁／公司同仁／老師 不進時間池與排課，小律稱謂 `artist_honorific`；空白＝藝人）、Google Drive 資料夾 |
 | People | 姓名 / 名稱、Discord User ID、身份類型（老師、公司成員） |
 | Projects | 專案名稱、專案類型、專案狀態、關聯藝人、開始日、截止日 |
 | Availability Slots | 可用時段名稱、填寫藝人、填寫人名稱、身份、來源、可用開始時間、可用結束時間、提交時間、是否逾期提交、備註 |

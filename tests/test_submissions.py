@@ -741,7 +741,7 @@ def test_審核結果私訊用小律的口吻_含小律那一句():
 
     sub = repositories.SubmissionItem(page_id="s3", name="編曲作業", status="通過", artist_page_ids=["a"], task_page_ids=["t1"],
                                       created_at=dt(2026, 10, 22, tzinfo=config.TZ))
-    text = review_dm_text(sub, task_name="編曲作業", result="通過", feedback="很好", reviewer="老師", name="方晨", ritsu_line="辛苦了！")
+    text = review_dm_text(sub, task_name="編曲作業", result="通過", feedback="很好", reviewer="老師", name="方晨同學", ritsu_line="辛苦了！")
     assert text.startswith("🎉 **方晨同學，「編曲作業」通過了！**") and "辛苦了！" in text and "很好" in text
     fix = review_dm_text(sub, task_name="編曲作業", result="需修改", feedback="再改", name="方晨")
     assert "需修改" in fix and "重交" in fix and "小律等你" in fix

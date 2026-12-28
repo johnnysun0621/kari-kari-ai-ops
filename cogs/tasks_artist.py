@@ -1058,7 +1058,7 @@ async def send_task_notifications(
         except Exception:
             logger.exception("任務通知失敗（找不到 Discord 使用者）：%s", artist.name)
             continue
-        call = ritsu_memory.call_name_for(artist)
+        call = ritsu_memory.addressed_name(artist)
         for group in task_bundle.chunks(artist_tasks):
             try:
                 if len(group) == 1:

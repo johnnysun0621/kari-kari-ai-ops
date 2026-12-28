@@ -95,7 +95,7 @@ def greeting_line(greeting: dict | None) -> str:
     """「方晨同學，早安！我是小律。」＋小律今天的一句（M3-30）。沒有名字就只說早安。"""
     greeting = greeting or {}
     name = greeting.get("name") or ""
-    head = f"☀️ **{name}同學，早安！我是小律。**" if name else "☀️ **早安！我是小律。**"
+    head = f"☀️ **{name}，早安！我是小律。**" if name else "☀️ **早安！我是小律。**"
     opening = greeting.get("opening") or ""
     return f"{head}\n{opening}" if opening else head
 

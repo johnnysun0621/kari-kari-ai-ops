@@ -693,6 +693,17 @@ class Artist:
     discord_user_id: str
     status: str | None = None  # KariKari schema: 合約狀態
     drive_folder_url: str = ""  # 藝人專區資料夾連結（作業歸檔基底）
+    role: str = "藝人"  # M7-10：Artists 的「身分」；空白＝藝人
+
+
+# M7-10（李葳 2026-12-21 回覆）：同仁和老師放在 Artists 是為了接任務（收卡、按收到、早報、提醒、問小律），
+# 但不是藝人——不進時間池、不算可排課藝人，小律也不叫他們「同學」。欄位空白或不存在一律當藝人，
+# 現有藝人不用補填。選項名稱容許「同仁」和「公司同仁」兩種寫法。
+ARTIST_ROLE_PROPERTY = "身分"
+ROLE_ARTIST = "藝人"
+ROLE_TEACHER = "老師"
+STAFF_ROLES = {"同仁", "公司同仁"}
+NON_PERFORMER_ROLES = STAFF_ROLES | {ROLE_TEACHER}
 
 
 def _to_artist(page: dict) -> Artist:
@@ -702,17 +713,34 @@ def _to_artist(page: dict) -> Artist:
         discord_user_id=_read_rich_text(page, "Discord User ID").strip(),
         status=_read_select(page, "合約狀態"),
         drive_folder_url=_read_url(page, "Google Drive 資料夾"),
+        role=(_read_select(page, ARTIST_ROLE_PROPERTY) or ROLE_ARTIST).strip() or ROLE_ARTIST,
     )
+
+
+def is_performer(artist) -> bool:
+    """真正的藝人（不是放在 Artists 接任務的同仁或老師）。"""
+    return getattr(artist, "role", ROLE_ARTIST) not in NON_PERFORMER_ROLES
+
+
+def artist_honorific(artist) -> str:
+    """小律接在稱呼後面的稱謂：藝人「同學」、老師「老師」、同仁不加。"""
+    role = getattr(artist, "role", ROLE_ARTIST)
+    if role == ROLE_TEACHER:
+        return "老師"
+    if role in STAFF_ROLES:
+        return ""
+    return "同學"
 
 
 INACTIVE_ARTIST_STATUSES = {"未簽", "暫停", "封存"}
 
 
 def filter_schedulable_artists(artists: list[Artist]) -> list[Artist]:
-    """Return artists eligible for Discord scheduling in the KariKari schema."""
+    """可排課、要回報時間的藝人：有 Discord、合約有效，而且身分是藝人（M7-10）。"""
     return [
         artist for artist in artists
         if artist.discord_user_id and artist.status not in INACTIVE_ARTIST_STATUSES
+        and is_performer(artist)
     ]
 
 

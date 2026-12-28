@@ -582,18 +582,18 @@ class CourseQACog(commands.Cog):
             self._chat.get(user.id, now.date()).turns.clear()
             if getattr(self, "_memory_by_user", {}).pop(str(user.id), None) is not None:
                 self._save_memory_state()
-            call = ritsu_voice.call_name(artist.name)
+            call = ritsu_memory.addressed_name(artist)  # 剛清掉，沒有暱稱了＝名字＋稱謂
             return (
-                f"🤖 **小律**\n\n好，小律已經把記得的都清掉了。之後會叫你{call}同學，"
+                f"🤖 **小律**\n\n好，小律已經把記得的都清掉了。之後會叫你{call}，"
                 "想換稱呼再跟小律說「叫我○○」喔。"
             )
         if nickname:
             ritsu_memory.set_nickname(artist, nickname, now)
             return (
-                f"🤖 **小律**\n\n好，之後小律都叫你{nickname}同學～每天的早報和審核結果也會這樣叫你。"
+                f"🤖 **小律**\n\n好，之後小律都叫你{ritsu_memory.addressed_name(artist)}～每天的早報和審核結果也會這樣叫你。"
                 "想換的話再說「叫我○○」就好。"
             )
-        return f"🤖 **小律**\n\n{ritsu_memory.recall_text(artist.page_id, ritsu_memory.call_name_for(artist))}"
+        return f"🤖 **小律**\n\n{ritsu_memory.recall_text(artist.page_id, ritsu_memory.addressed_name(artist))}"
 
     async def _answer_question(self, user: discord.abc.User, question: str) -> str:
         if not config.get_tenant().meeting_qa_enabled:
@@ -707,7 +707,7 @@ class CourseQACog(commands.Cog):
             for task in selected[:task_query.MAX_LINES]
         ]
         lines = [f"{index}. {text.removeprefix('・')}" for index, text in enumerate(lines, start=1)]
-        who = ritsu_memory.call_name_for(artist)
+        who = ritsu_memory.addressed_name(artist)
         # 小律看這位藝人今天的狀況＋剛剛聊過的，說清單上面那段話（M6-08）；不行就退回 M6-07 那一句
         intro = await ritsu_chat.reply(
             call_name=who, question=question, tasks=tasks, now=now,
@@ -737,7 +737,7 @@ class CourseQACog(commands.Cog):
         if more > 0:
             lines.append(f"（另有 {more} 筆，完整清單請用 `/我的任務`）")
         return (
-            f"🤖 **小律**\n\n📑 **{who}同學，{scope}{'' if pending_only else '的'}{kind}有 {len(selected)} 筆**\n"
+            f"🤖 **小律**\n\n📑 **{who}，{scope}{'' if pending_only else '的'}{kind}有 {len(selected)} 筆**\n"
             f"{intro}\n"
             + "\n".join(lines)
             + f"\n\n{footer}"
@@ -755,7 +755,7 @@ class CourseQACog(commands.Cog):
             return None
         now = datetime.now(config.get_tenant().tz)
         text = await ritsu_chat.reply(
-            call_name=ritsu_memory.call_name_for(artist), question=question, tasks=tasks, now=now,
+            call_name=ritsu_memory.addressed_name(artist), question=question, tasks=tasks, now=now,
             deadline_text=lambda task: ui_text.deadline_text(task, now),
             convo=self._chat.get(user.id, now.date()), state=notification_log.shared(),
             memory_text=ritsu_memory.memory_text(artist.page_id),

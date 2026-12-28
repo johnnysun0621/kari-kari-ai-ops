@@ -52,7 +52,7 @@ def test_帶上今天的任務與最近的對話():
     assert text.startswith("辛苦了方晨同學")
     user = seen["messages"][1]["content"]
     assert "編曲作業" in user and "拍短片｜行政｜截止 10/25（剩 1 天）｜尚未開始｜還沒按收到" in user
-    assert "藝人：這週有什麼任務" in user and "小律：這週有兩筆喔" in user and "藝人現在說：好累喔" in user
+    assert "對方：這週有什麼任務" in user and "小律：這週有兩筆喔" in user and "對方現在說：好累喔" in user
     assert "<list>" not in user
     assert "小律" in seen["messages"][0]["content"]
 

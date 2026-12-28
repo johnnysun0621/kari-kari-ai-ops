@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from services import ritsu_voice
+from services import repositories, ritsu_voice
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,11 @@ def call_name_for(artist) -> str:
     """小律怎麼叫這位藝人：有記住的稱呼就用，否則用名字（拿掉尾巴括號）。"""
     nickname = get(artist.page_id).get("nickname")
     return nickname or ritsu_voice.call_name(artist.name)
+
+
+def addressed_name(artist) -> str:
+    """稱呼＋稱謂（M7-10）：「方晨同學」「Tony老師」，同仁只叫名字「小葳」。訊息範本直接接這個，不再自己加「同學」。"""
+    return call_name_for(artist) + repositories.artist_honorific(artist)
 
 
 def _touch(artist, now: datetime | None) -> dict:
@@ -195,7 +200,7 @@ def recall_text(artist_page_id: str, call: str) -> str:
     lines += [f"・{note}" for note in entry.get("notes") or []]
     if not lines:
         return (
-            f"{call}同學，小律目前還沒有記住什麼喔。想換稱呼可以說「叫我○○」，"
+            f"{call}，小律目前還沒有記住什麼喔。想換稱呼可以說「叫我○○」，"
             "聊久了小律也會慢慢記得你在練什麼、常問什麼。"
         )
     return "小律記得這些喔～\n" + "\n".join(lines) + "\n\n想要小律忘掉的話，說「忘掉」就好。"
@@ -204,7 +209,7 @@ def recall_text(artist_page_id: str, call: str) -> str:
 # ---------- 每天半夜整理 ----------
 
 _SUMMARY_RULES = (
-    "你是小律，正在整理跟一位藝人同學的聊天筆記，讓之後聊天更貼近他。\n"
+    "你是小律，正在整理跟一位使用者（藝人、老師或公司同仁）的聊天筆記，讓之後聊天更貼近他。\n"
     "根據 <old_notes> 和 <today> 的對話，寫出新的筆記，最多 5 行，每行 20 字以內：\n"
     "- 只記對之後聊天有幫助、而且他自己說過的事：正在練的樂器或技巧、喜歡的音樂、常問的事、喜歡怎樣的回答（簡短／詳細）\n"
     "- 絕對不記：健康、菸酒、感情、家庭、金錢、合約酬勞、對公司的抱怨，以及任務名稱、日期、品牌\n"

@@ -54,7 +54,7 @@ def dispatch_title(name: str = "", *, detail: bool = False) -> str:
     """派發卡第一行（M3-30 小律的口吻）。看內容（detail）時不寫「新任務」——任務可能是好幾天前派的。"""
     if detail:
         return "📌 **任務內容**"
-    return f"📌 **{name}同學，有一筆新任務來囉！**" if name else "📌 **有一筆新任務來囉！**"
+    return f"📌 **{name}，有一筆新任務來囉！**" if name else "📌 **有一筆新任務來囉！**"
 
 
 def notification_message(task: TaskItem, *, name: str = "", detail: bool = False) -> str:
@@ -123,7 +123,7 @@ def assignment_notification_message(task: TaskItem, *, name: str = "", detail: b
     whose = "老師的" if task.task_type == COURSE_TASK_TYPE else ""
     return (
         ("📚 **作業要求**\n" if detail else
-           f"📚 **{name + '同學，' if name else ''}{whose}作業開放囉，可以開始交了！**\n")
+           f"📚 **{name + '，' if name else ''}{whose}作業開放囉，可以開始交了！**\n")
         + f"任務：**{task.name}**\n"
         f"截止：{deadline}\n\n"
         f"**作業要求**\n{description}\n\n"

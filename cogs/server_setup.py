@@ -162,6 +162,7 @@ def _overwrites(
     artist_role: discord.Role,
     bot_member: discord.Member,
     spec: ChannelSpec,
+    staff_role: discord.Role | None = None,
 ) -> dict:
     admin = discord.PermissionOverwrite(
         view_channel=True,
@@ -197,12 +198,24 @@ def _overwrites(
             create_private_threads=spec.name == "課程助教",
             send_messages_in_threads=spec.name == "課程助教",
         )
-    return {
+    result = {
         guild.default_role: everyone,
         artist_role: artist,
         admin_role: admin,
         bot_member: bot,
     }
+    if staff_role is not None:
+        # M7-10「同仁」身分組（老師也用這個）：跟藝人一樣能進任務頻道、問小律、看公告，
+        # 但 tag @藝人 時不會被 tag 到；也看不到時間管理（同仁不回報可配合時間）。
+        if spec.name in STAFF_HIDDEN_CHANNELS:
+            result[staff_role] = discord.PermissionOverwrite(view_channel=False)
+        else:
+            result[staff_role] = artist
+    return result
+
+
+STAFF_ROLE_NAME = "同仁"
+STAFF_HIDDEN_CHANNELS = {"時間管理"}
 
 
 async def initialize_guild(guild: discord.Guild, bot_member: discord.Member) -> tuple[discord.Role, dict[str, int]]:
@@ -215,6 +228,9 @@ async def initialize_guild(guild: discord.Guild, bot_member: discord.Member) -> 
     artist_role = discord.utils.get(guild.roles, name="藝人")
     if artist_role is None:
         artist_role = await guild.create_role(name="藝人", reason=reason)
+    staff_role = discord.utils.get(guild.roles, name=STAFF_ROLE_NAME)
+    if staff_role is None:
+        staff_role = await guild.create_role(name=STAFF_ROLE_NAME, reason=reason)
 
     category_name = f"{tenant.name} 營運"
     category = discord.utils.get(guild.categories, name=category_name)
@@ -233,7 +249,7 @@ async def initialize_guild(guild: discord.Guild, bot_member: discord.Member) -> 
             # Configured IDs are authoritative. Rename legacy channels in place so
             # migration keeps the channel history and does not create duplicates.
             await channel.edit(name=spec.name, reason=reason)
-        overwrites = _overwrites(guild, admin_role, artist_role, bot_member, spec)
+        overwrites = _overwrites(guild, admin_role, artist_role, bot_member, spec, staff_role)
         if channel is None:
             channel = await guild.create_text_channel(
                 spec.name,
@@ -336,7 +352,7 @@ class ServerSetupCog(commands.Cog):
             for item in channel_specs()
         )
         await interaction.response.send_message(
-            "即將建立或更新以下用途頻道，並建立／沿用 `控方`、`藝人` 身分組：\n"
+            "即將建立或更新以下用途頻道，並建立／沿用 `控方`、`藝人`、`同仁` 身分組：\n"
             f"{preview}\n\n既有同名頻道會更新分類、主題與權限；確認後才執行。",
             view=ServerSetupConfirmView(interaction.user.id),
             ephemeral=True,

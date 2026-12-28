@@ -462,7 +462,7 @@ async def send_daily_briefings(client: discord.Client, now: datetime, *, final: 
             continue
         await _clear_old_task_messages(client, uid)
         # 小律今天對這位藝人的開頭和結尾一句（M3-30）：只送狀況統計，名字由程式補
-        name = ritsu_memory.call_name_for(artist)
+        name = ritsu_memory.addressed_name(artist)
         voice = await ritsu_voice.daily_voice(_voice_counts(items, unreceived, previous), state=state, now=now)
         greeting = {"name": name, "opening": voice.opening}
         reminder_text = daily_briefing.briefing_text(

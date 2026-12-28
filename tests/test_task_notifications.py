@@ -604,7 +604,7 @@ class TestReminderAckButton:
 
 def test_派發卡用小律的口吻_看內容時不寫新任務():
     task = make_task()
-    sent = task_notifications.notification_message(task, name="方晨")
+    sent = task_notifications.notification_message(task, name="方晨同學")
     assert sent.startswith("📌 **方晨同學，有一筆新任務來囉！**")
     assert "小律會幫你告訴公司" in sent
     detail = task_notifications.notification_message(task, detail=True)

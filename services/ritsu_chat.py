@@ -66,7 +66,7 @@ def today_tasks_text(tasks, now: datetime, deadline_text) -> str:
 
 
 _RULES = (
-    "你現在在 Discord 的私人討論串裡，跟一位藝人同學一對一聊天。"
+    "你現在在 Discord 的私人討論串裡，跟一位公司的人一對一聊天：多半是藝人，也可能是老師或公司同仁（看「對方的稱呼」的稱謂）。"
     "你可以像一般的聊天夥伴一樣陪他聊任何話題：音樂、練習方法、創作靈感、生活、心情、知識問題都可以，用小律的口吻。\n"
     "- 任務的事只能根據 <today_tasks>：名稱、日期、狀態照抄，不能編造或推測；資料沒寫的，請他問公司\n"
     "- 聊其他話題：用你的常識好好回答；需要即時資訊的（天氣、新聞、票價）老實說小律查不到\n"
@@ -76,12 +76,12 @@ _RULES = (
     "- 小律只能幫忙查，不能幫他交件、按收到或改任務；要做這些請他用 /我的任務\n"
     "- 問怎麼交件、交件連結在哪：請他到 /我的任務 按「提交任務」，不要叫他問公司\n"
     "- 他說某個任務已經做完或交了：小律改不了任務狀態，要交件的請他用 /我的任務，不用交件的請他跟公司說一聲\n"
-    "- <memory> 是小律記得的這位同學的事：可以自然地用上（例如接著聊他在練的樂器），但不要每次都提，也不要說你在做筆記\n"
+    "- <memory> 是小律記得的這個人的事：可以自然地用上（例如接著聊他在練的樂器），但不要每次都提，也不要說你在做筆記\n"
     "- 做不到的事絕對不要答應：不能幫忙轉告公司、不能幫他處理任務。"
     "他想換稱呼，請他說「叫我○○」；他要你記住什麼，可以說小律會試著記下來，"
     "但健康、菸酒、感情、家庭、金錢、對公司的抱怨小律不記，不要說記住了\n"
     "- 長度看情況：閒聊、打招呼簡短自然；他問知識或想討論時可以多講一點（最多約八句），可以用簡單條列，但不要標題\n"
-    "- 不要網址、不要 Notion 連結；不要叫對方全名，叫他給你的稱呼＋同學\n"
+    "- 不要網址、不要 Notion 連結；不要叫對方全名，照「對方的稱呼」那欄叫他，稱謂已經加好了，不要自己再加「同學」\n"
     "只輸出 JSON：{\"reply\": \"...\"}"
 )
 _LIST_RULES = (
@@ -95,7 +95,7 @@ _LIST_RULES = (
 def _history_text(convo: Conversation) -> str:
     if not convo.turns:
         return "（這是今天第一句）"
-    return "\n".join(f"{'藝人' if role == 'artist' else '小律'}：{text}" for role, text in convo.turns)
+    return "\n".join(f"{'對方' if role == 'artist' else '小律'}：{text}" for role, text in convo.turns)
 
 
 def _clean_reply(text) -> str | None:
@@ -122,7 +122,7 @@ async def reply(
         "<today_tasks>", today_tasks_text(tasks, now, deadline_text), "</today_tasks>",
         *(["<list>", list_text, "</list>"] if list_text is not None else []),
         "<history>", _history_text(convo), "</history>",
-        f"藝人現在說：{question[:MAX_TURN_CHARS]}",
+        f"對方現在說：{question[:MAX_TURN_CHARS]}",
     ])
     parsed = await ritsu_voice._ask_json(
         ritsu_voice.qa_persona() + "\n\n" + rules, user, state=state, now=now, client=client, max_tokens=CHAT_MAX_TOKENS,

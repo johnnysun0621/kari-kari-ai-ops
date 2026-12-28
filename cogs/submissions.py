@@ -76,6 +76,26 @@ async def notify_submission_reviewers(
             logger.exception("審核人員通知失敗：%s", reviewer.name)
 
 
+def co_reviewer_notice(submission: repositories.SubmissionItem, result: str, reviewer_name: str, feedback: str = "") -> str:
+    """多位審核人時，一人審完通知其他人（李葳 2026-12-21 回覆 B 表 08）：讓其他人知道這筆不用再審。"""
+    lines = [f"📝 **{reviewer_name or '另一位審核人'}已經審完這筆交件，你不用再審了。**",
+             review_target_lines(submission, result)]
+    if feedback:
+        lines.append(f"回饋：{_clip(feedback, 280)}")
+    return "\n".join(lines)
+
+
+def other_reviewers(reviewers: list, actor_discord_id: int | str) -> list:
+    """同一筆任務的其他審核人：有 Discord ID、不是剛審完的人，同一人只算一次。"""
+    seen, out = {str(actor_discord_id)}, []
+    for reviewer in reviewers:
+        uid = str(getattr(reviewer, "discord_user_id", "") or "").strip()
+        if uid and uid not in seen:
+            seen.add(uid)
+            out.append(reviewer)
+    return out
+
+
 # 已建好但還沒交出去的 Drive 版本資料夾：{discord_user_id: {task_page_id: {...}}}。
 # 上傳入口是 ephemeral 訊息，藝人離開 Discord 去上傳、回來就不見了，只能重新進入；
 # 重新進入同一筆任務要回到同一個 ver 資料夾，否則已上傳的檔案會被晾在舊夾、新夾驗證不到。
@@ -538,7 +558,7 @@ def review_submission_detail_text(submission: repositories.SubmissionItem) -> st
     if submission.url:
         lines.append(f"Notion 提交頁：{submission.url}")
     lines.append(f"關聯任務：{task_links_text(submission.task_page_ids)}")
-    lines.append("「退回」和「需修改」都必須重交。只有建議、不必重交時，選「通過」並填回饋。送出後可再附批改檔。")
+    lines.append("要重交選「需修改」；只有建議、不必重交時，選「通過」並填回饋。送出後可再附批改檔。")
     return "\n".join(lines)
 
 
@@ -566,7 +586,7 @@ def review_dm_text(
     revision_deadline: datetime | None = None,
 ) -> str:
     """審核結果私訊（M4-18 小律的口吻）。ritsu_line 是小律依最近表現說的一句（AI 或範本句）。"""
-    who = f"{name}同學，" if name else ""
+    who = f"{name}，" if name else ""
     task = task_name or submission.name
     header = {
         "通過": f"🎉 **{who}「{task}」通過了！**",
@@ -1041,14 +1061,14 @@ class LargeFileSubmissionChoiceView(discord.ui.View):
     @discord.ui.button(label="我已上傳到 Drive", style=discord.ButtonStyle.success)
     async def verify_drive_upload(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.owner_id is not None and interaction.user.id != self.owner_id:
-            await interaction.response.send_message("❌ 這個交件入口是給打開它的那位同學用的喔。", ephemeral=True)
+            await interaction.response.send_message("❌ 這個交件入口只有打開它的人能用喔。", ephemeral=True)
             return
         await self.cog.complete_drive_folder_submission(interaction, self.task.page_id, self.folder_url)
 
     @discord.ui.button(label="返回任務選擇", style=discord.ButtonStyle.secondary, emoji="↩️")
     async def back_to_tasks(self, interaction: discord.Interaction, _: discord.ui.Button):
         if self.owner_id is not None and interaction.user.id != self.owner_id:
-            await interaction.response.send_message("❌ 這個交件入口是給打開它的那位同學用的喔。", ephemeral=True)
+            await interaction.response.send_message("❌ 這個交件入口只有打開它的人能用喔。", ephemeral=True)
             return
         await self.cog.return_to_submit_task_list(interaction, self.task.page_id, self.folder_url)
 
@@ -1230,10 +1250,8 @@ class ReviewActionView(discord.ui.View):
         if await self._ensure_reviewer(interaction):
             await interaction.response.send_modal(SubmissionReviewModal(self.cog, self.submission, "需修改"))
 
-    @discord.ui.button(label="退回", style=discord.ButtonStyle.danger)
-    async def reject(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if await self._ensure_reviewer(interaction):
-            await interaction.response.send_modal(SubmissionReviewModal(self.cog, self.submission, "退回"))
+    # 「退回」按鈕 2026-12-28 拿掉（李葳回饋【15】）：它跟「需修改」做的事一樣，留兩個只會讓人猶豫。
+    # Notion 的「退回」選項保留給舊紀錄；在 Notion 手動選退回，系統仍照需修改處理（REVIEW_RESULTS）。
 
     @discord.ui.button(label="返回審核清單", style=discord.ButtonStyle.secondary, emoji="↩️")
     async def back_to_review_list(self, interaction: discord.Interaction, _: discord.ui.Button):
@@ -1834,7 +1852,7 @@ class SubmissionsCog(commands.Cog):
                         result=result,
                         feedback=feedback,
                         reviewer=reviewer,
-                        name=ritsu_memory.call_name_for(artist),
+                        name=ritsu_memory.addressed_name(artist),
                         ritsu_line=line,
                         revision_deadline=revision_deadline,
                     )
@@ -2014,6 +2032,33 @@ class SubmissionsCog(commands.Cog):
             shown = shown or deadline
         return shown
 
+    async def _notify_other_reviewers(
+        self, submission: repositories.SubmissionItem, result: str, feedback: str, actor: discord.abc.User,
+    ) -> int:
+        """通知同一筆任務的其他審核人「已經有人審完」。失敗只記 log，不影響審核本身。"""
+        sent = 0
+        try:
+            reviewer_ids: list[str] = []
+            for task_page_id in submission.task_page_ids:
+                task = await repositories.get_task_brief(task_page_id)
+                if task:
+                    reviewer_ids += task.reviewer_page_ids
+            if not reviewer_ids:
+                return 0
+            reviewers = other_reviewers(await repositories.get_people_by_ids(reviewer_ids), actor.id)
+        except Exception:
+            logger.exception("讀取其他審核人失敗：%s", submission.page_id)
+            return 0
+        message = co_reviewer_notice(submission, result, getattr(actor, "display_name", ""), feedback)
+        for reviewer in reviewers:
+            try:
+                user = await self.bot.fetch_user(int(reviewer.discord_user_id))
+                await user.send(message)
+                sent += 1
+            except Exception:
+                logger.exception("通知其他審核人失敗：%s", reviewer.name)
+        return sent
+
     async def _review_task_name(self, submission: repositories.SubmissionItem) -> str:
         """審核結果私訊用任務名稱（M4-19）；讀不到才退回提交名稱。"""
         for task_page_id in submission.task_page_ids:
@@ -2109,6 +2154,7 @@ class SubmissionsCog(commands.Cog):
             revision_deadline=revision_deadline,
         )
         self._review_notified.add(submission.page_id)
+        await self._notify_other_reviewers(submission, result, feedback, interaction.user)
         await audit.log_event(
             event_name=f"審核提交｜{submission.name}",
             action_type="審核", operator=interaction.user.display_name,

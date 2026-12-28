@@ -180,7 +180,7 @@ flowchart LR
 ### /時間資訊蒐集（月份、截止天數 1–30、說明）
 
 - 進入點：`scheduling_admin.create_availability_collection`
-- 讀 Artists：有 `Discord User ID` 且 `合約狀態` ∉ {未簽, 暫停, 封存}（`filter_schedulable_artists`）
+- 讀 Artists：有 `Discord User ID` 且 `合約狀態` ∉ {未簽, 暫停, 封存}、`身分` 不是同仁或老師（`filter_schedulable_artists`）
 - 寫：`.state/time_collection.json`、`.state/scheduling_sla.json`；Audit「建立月度可配合時段收集」
 - Discord：公告區標記藝人＋embed `📅 {月} 可配合時間回報`＋**📅 選擇可配合時段**；每位藝人私訊；回覆 `✅ 已建立 **{月}** 月度可配合時段收集。`，私訊失敗列 `⚠️ DM 未送達`
 - 後續由 check_loop 的月度時間池步驟處理（見「自動排程」）
@@ -418,7 +418,7 @@ flowchart LR
 
 | 資料庫 | 程式用到的欄位 |
 |---|---|
-| Artists | 藝人名稱（title）、Discord User ID、合約狀態（未簽／暫停／封存 視為不可排課、不能用小律）、Google Drive 資料夾 |
+| Artists | 藝人名稱（title）、Discord User ID、合約狀態（未簽／暫停／封存 視為不可排課、不能用小律）、身分（select，選填：同仁／公司同仁／老師 不進時間池與排課，小律稱謂 `artist_honorific`；空白＝藝人）、Google Drive 資料夾 |
 | People | 姓名 / 名稱、Discord User ID、身份類型（老師、公司成員） |
 | Projects | 專案名稱、專案類型、專案狀態、關聯藝人、開始日、截止日 |
 | Availability Slots | 可用時段名稱、填寫藝人、填寫人名稱、身份、來源、可用開始時間、可用結束時間、提交時間、是否逾期提交、備註 |
