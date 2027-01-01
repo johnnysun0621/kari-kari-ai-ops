@@ -15,7 +15,7 @@ from discord.ext import commands, tasks
 
 import config
 from cogs import channel_guard, ui_text
-from services.permissions import is_admin
+from services.permissions import has_admin_access
 from services import (
     audit, drive_api, drive_archive, notification_log, ops_notice, repositories, ritsu_memory, ritsu_voice,
     task_notifications,
@@ -2272,21 +2272,28 @@ class SubmissionsCog(commands.Cog):
     async def before_review_poll(self):
         await self.bot.wait_until_ready()
 
-    @app_commands.command(name="審核提交", description="管理端：審核待審核提交並通知藝人")
+    @app_commands.command(name="審核提交", description="審核待審核提交並通知藝人")
     @app_commands.default_permissions(administrator=True)
-    @is_admin()
     async def review_submission(self, interaction: discord.Interaction):
+        # M4-29：不擋身分組。控方看全部；其他人（Discord 整合設定開放的同仁）只看自己是審核人的交件。
         if not await channel_guard.ensure_admin_task_channel(interaction):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             submissions = await repositories.get_reviewable_submissions()
+            sees_all = has_admin_access(interaction.user)
+            if submissions and not sees_all:
+                submissions = await repositories.filter_submissions_for_reviewer(
+                    submissions, interaction.user.id
+                )
         except Exception:
             logger.exception("讀取待審核提交失敗")
             await interaction.followup.send("❌ 讀取待審核提交失敗，請稍後再試。", ephemeral=True)
             return
         if not submissions:
-            await interaction.followup.send("目前沒有待審核提交。", ephemeral=True)
+            await interaction.followup.send(
+                "目前沒有待審核提交。" if sees_all else "目前沒有需要你審核的交件。", ephemeral=True
+            )
             return
         await interaction.followup.send(
             f"📮 待審核提交（{len(submissions)} 筆，最多顯示 25 筆）：",

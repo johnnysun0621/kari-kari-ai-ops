@@ -9,12 +9,17 @@ from discord import app_commands
 import config
 
 
+def has_admin_access(user) -> bool:
+    """Discord Administrator 或租戶設定的控方身分組。"""
+    perms = getattr(user, "guild_permissions", None)
+    if perms is not None and perms.administrator:
+        return True
+    admin_role_id = config.get_tenant().admin_role_id
+    return any(r.id == admin_role_id for r in getattr(user, "roles", []))
+
+
 def is_admin():
-    """管理指令 check：Discord Administrator 或租戶設定的控方身分組。"""
+    """管理指令 check。"""
     def predicate(interaction: discord.Interaction) -> bool:
-        perms = getattr(interaction.user, "guild_permissions", None)
-        if perms is not None and perms.administrator:
-            return True
-        admin_role_id = config.get_tenant().admin_role_id
-        return any(r.id == admin_role_id for r in getattr(interaction.user, "roles", []))
+        return has_admin_access(interaction.user)
     return app_commands.check(predicate)

@@ -2569,6 +2569,19 @@ async def get_reviewable_submissions() -> list[SubmissionItem]:
     return await get_submissions_by_review_status(["待審核"], latest_only=True)
 
 
+async def filter_submissions_for_reviewer(
+    submissions: list[SubmissionItem], discord_user_id: int | str,
+) -> list[SubmissionItem]:
+    """只留「審核人員」包含這個人的交件（M4-29）：沒有控方身分組的審核人只能審自己負責的。"""
+    uid = str(discord_user_id)
+    task_ids = list(dict.fromkeys(t for s in submissions for t in s.task_page_ids))
+    tasks = [task for task in await asyncio.gather(*map(get_task_brief, task_ids)) if task]
+    people = await get_people_by_ids([p for task in tasks for p in task.reviewer_page_ids])
+    mine = {person.page_id for person in people if person.discord_user_id == uid}
+    my_tasks = {task.page_id for task in tasks if mine.intersection(task.reviewer_page_ids)}
+    return [s for s in submissions if my_tasks.intersection(s.task_page_ids)]
+
+
 async def get_submission(page_id: str) -> SubmissionItem | None:
     """讀單筆提交；不存在或已經在垃圾桶回 None。"""
     try:
