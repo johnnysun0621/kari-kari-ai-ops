@@ -418,7 +418,7 @@ flowchart LR
 
 | 資料庫 | 程式用到的欄位 |
 |---|---|
-| Artists | 藝人名稱（title）、Discord User ID、合約狀態（未簽／暫停／封存 視為不可排課、不能用小律）、身分（select，選填：同仁／公司同仁／老師 不進時間池與排課，小律稱謂 `artist_honorific`；空白＝藝人）、Google Drive 資料夾 |
+| Artists（Notion 上的名稱：任務執行名單｜藝人＋同仁） | 藝人名稱（title）、Discord User ID、合約狀態（未簽／暫停／封存 視為不可排課、不能用小律）、身分（select，選填：同仁／公司同仁／老師 不進時間池與排課，小律稱謂 `artist_honorific`；空白＝藝人）、Google Drive 資料夾 |
 | People | 姓名 / 名稱、Discord User ID、身份類型（老師、公司成員） |
 | Projects | 專案名稱、專案類型、專案狀態、關聯藝人、開始日、截止日 |
 | Availability Slots | 可用時段名稱、填寫藝人、填寫人名稱、身份、來源、可用開始時間、可用結束時間、提交時間、是否逾期提交、備註 |
