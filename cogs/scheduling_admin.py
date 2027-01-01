@@ -1408,7 +1408,7 @@ class SchedulingAdminCog(commands.Cog):
             return
         if not artists:
             await interaction.edit_original_response(
-                content="❌ Artists 裡沒有可排課藝人，請先到 Notion 補 Discord User ID。"
+                content="❌ 任務執行名單裡沒有可排課藝人，請先到 Notion 補 Discord User ID。"
             )
             return
 
@@ -1555,7 +1555,7 @@ class SchedulingAdminCog(commands.Cog):
             return
         if not artists:
             await interaction.followup.send(
-                "❌ Artists 裡沒有可查詢的藝人，請先到 Notion 補 Discord User ID。",
+                "❌ 任務執行名單裡沒有可查詢的藝人，請先到 Notion 補 Discord User ID。",
                 ephemeral=True,
             )
             return
@@ -1606,7 +1606,7 @@ class SchedulingAdminCog(commands.Cog):
             return
         if not artists:
             await interaction.followup.send(
-                "❌ Artists 裡沒有可比對藝人，請先到 Notion 補 Discord User ID。",
+                "❌ 任務執行名單裡沒有可比對藝人，請先到 Notion 補 Discord User ID。",
                 ephemeral=True,
             )
             return

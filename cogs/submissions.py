@@ -1962,7 +1962,7 @@ class SubmissionsCog(commands.Cog):
         if not flat_links:
             return False, (
                 "❌ 找不到可用的藝人專區資料夾，批改檔未上傳。\n"
-                "請確認 Artists 的「Google Drive 資料夾」，或先把檔案上傳到 Drive 後補連結。"
+                "請確認任務執行名單的「Google Drive 資料夾」，或先把檔案上傳到 Drive 後補連結。"
             )
 
         feedback_parts = [upload.feedback]

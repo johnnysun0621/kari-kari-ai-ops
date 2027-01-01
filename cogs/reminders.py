@@ -405,8 +405,8 @@ class RemindersCog(commands.Cog):
         await channel_guard.try_send(
             channel_guard.ops_channel(self.bot),
             content=ops_notice.action_title(f"有藝人收不到任務：{task.name}") + "\n"
-            f"收不到的藝人：{'、'.join(missing)}（Artists 沒有 Discord User ID）\n"
-            "請到 Notion 的 Artists 補上 Discord User ID，下一輪（最多 30 分鐘）會自動補發給他；"
+            f"收不到的藝人：{'、'.join(missing)}（任務執行名單沒有 Discord User ID）\n"
+            "請到 Notion 的「任務執行名單」補上 Discord User ID，下一輪（最多 30 分鐘）會自動補發給他；"
             "已經收到的人不會重收。"
             + (f"\n🔗 {task.url}" if task.url else ""),
             view=ops_action_view(),
