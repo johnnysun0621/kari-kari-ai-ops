@@ -258,7 +258,7 @@ class RemindersCog(commands.Cog):
             return
 
         async def notify_staff(parent: repositories.TaskItem) -> None:
-            # 母任務只通知相關同仁（藝人收的是各自的子任務）；讀完整內頁，同仁看得到任務說明
+            # 母任務只通知知會人員（藝人收的是各自的子任務）；讀完整內頁，同仁看得到任務說明
             from dataclasses import replace
 
             from cogs.tasks_artist import send_task_notifications
@@ -356,7 +356,7 @@ class RemindersCog(commands.Cog):
                         await channel_guard.try_send(
                             admin_channel,
                             content=ops_notice.action_title(f"任務通知送不出去：{task.name}") + "\n"
-                            "找不到有效的關聯藝人／相關同仁或 Discord User ID，請回 Notion 補齊後再使用 `/任務通知重送`。"
+                            "找不到有效的執行人員／知會人員或 Discord User ID，請回 Notion 補齊後再使用 `/任務通知重送`。"
                             + (f"\n🔗 {task.url}" if task.url else ""),
                             view=ops_action_view(),
                         )
@@ -367,7 +367,7 @@ class RemindersCog(commands.Cog):
                         operator="System",
                         target_db="Tasks",
                         target_url=task.url,
-                        after="找不到有效的關聯藝人／相關同仁或 Discord User ID",
+                        after="找不到有效的執行人員／知會人員或 Discord User ID",
                     )
                 continue
             self._dispatch_warning_sent.discard(task.page_id)
@@ -394,7 +394,7 @@ class RemindersCog(commands.Cog):
                 )
 
     async def _warn_missing_artists(self, task, missing: list[str], sent_now: int) -> None:
-        """關聯藝人裡有人沒有 Discord User ID（M2-15）：其他人照送，這幾位在營運內部通知發 🟥。
+        """執行人員裡有人沒有 Discord User ID（M2-15）：其他人照送，這幾位在營運內部通知發 🟥。
         同一組名單只發一次；補好 ID 後下一輪會自動補發給他，已收到的人不會重收。"""
         state = notification_log.shared()
         if not notification_log.missing_warning_due(state, task.page_id, missing):
@@ -588,7 +588,7 @@ class RemindersCog(commands.Cog):
         for task in ready:
             outcome = outcomes.get(task.page_id)
             if outcome is None:
-                results.append(f"❌ {task.name}：找不到有效的關聯藝人或 Discord User ID")
+                results.append(f"❌ {task.name}：找不到有效的執行人員或 Discord User ID")
                 continue
             self._resent_this_round.add(task.page_id)
             results.append(f"✅ {task.name}：已重送 {outcome.sent}／{len(outcome.notifyable_artists)} 位")
@@ -1132,7 +1132,7 @@ class RemindersCog(commands.Cog):
                     logger.exception("標記任務已逾期失敗")
                     if deadline is not None:
                         self._once(f"overdue-failed:{t.page_id}", deadline.date().isoformat())
-                names = "、".join(a.name for a in artists) or "（未關聯藝人）"
+                names = "、".join(a.name for a in artists) or "（未選執行人員）"
                 if config.get_tenant().ops_briefing_enabled:
                     ops_briefing.record_new_overdue(log_state, t.page_id, now)  # 早報列「新逾期」（M3-25）
                     notification_log.persist()

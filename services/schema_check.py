@@ -19,6 +19,7 @@ class OptionCheck:
     property_name: str
     options: tuple[str, ...]
     impact: str
+    old_names: tuple[str, ...] = ()  # 改過名的欄位：舊名還在也算存在
 
 
 def checks() -> list[OptionCheck]:
@@ -28,6 +29,16 @@ def checks() -> list[OptionCheck]:
             config.DS_TASKS, "任務狀態",
             tuple(sorted(repositories.ACTIVE_TASK_STATUSES)) + ("已完成",),
             "/任務總覽、截止提醒、每日催辦、發文待確認清單會整個讀取失敗",
+        ),
+        OptionCheck(
+            config.DS_TASKS, repositories.TASK_ARTIST_PROPERTY, (),
+            "系統不知道任務要派給誰：藝人的任務清單會是空的、提醒全部停止。請把欄位改回這個名稱",
+            old_names=repositories.TASK_ARTIST_PROPERTIES[1:],
+        ),
+        OptionCheck(
+            config.DS_TASKS, repositories.TASK_STAFF_PROPERTY, (),
+            "只需要知會的同仁收不到通知。請把欄位改回這個名稱",
+            old_names=repositories.TASK_STAFF_PROPERTIES[1:],
         ),
         OptionCheck(
             config.DS_SUBMISSIONS, "審核狀態",
@@ -58,7 +69,8 @@ def checks() -> list[OptionCheck]:
 
 def missing_options(check: OptionCheck, schema: dict) -> list[str] | None:
     """回傳 Notion 上不存在的選項；欄位整個不存在回 None。"""
-    prop = (schema.get("properties") or {}).get(check.property_name)
+    props = schema.get("properties") or {}
+    prop = next((props[name] for name in (check.property_name, *check.old_names) if name in props), None)
     if prop is None:
         return None
     kind = prop.get("type")

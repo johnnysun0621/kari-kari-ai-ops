@@ -182,7 +182,7 @@ KariKari AI Ops Bot 是一個 Discord 操作入口，加上 Notion 營運資料�
 主要責任：
 
 - 月度時間池未填提醒、全員完成通知、排課 SLA。
-- 任務派發、課後作業通知、未確認重送（藝人＋`相關同仁`）。
+- 任務派發、課後作業通知、未確認重送（藝人＋`知會人員`）。
 - 批次重送：撈 Tasks `重送通知`=true，先取消勾選再重送（`_check_batch_resend`）。
 - 每日催辦（`_check_daily_nags`，`DAILY_NAG_HOUR`）：已逾期／需修改催藝人、待審核催審核人員。
 - 課後提醒老師（`_check_teacher_post_class`），同一堂課合併一則。

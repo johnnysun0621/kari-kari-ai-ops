@@ -89,7 +89,7 @@ def briefing_due(now: datetime, last_date: str | None, hour: int, minute: int) -
 def task_line(
     task_id: str, artist_names: list[str], task_name: str, detail: str, section: str, url: str = "",
 ) -> OpsLine:
-    who = "、".join(artist_names) or "（未關聯藝人）"
+    who = "、".join(artist_names) or "（未選執行人員）"
     name = strip_notion_links(task_name)
     return OpsLine(
         task_id, f"{who}｜{name}" + (f"｜{detail}" if detail else ""), section,

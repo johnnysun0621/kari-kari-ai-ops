@@ -24,7 +24,7 @@ def test_client_acceptance_sop_has_required_delivery_sections():
 def test_client_acceptance_sop_covers_every_customer_role_and_uat_area():
     text = SOP.read_text(encoding="utf-8")
 
-    for role in ("營運／控方", "藝人", "相關同仁", "負責老師", "審核人員"):
+    for role in ("營運／控方", "藝人", "知會人員", "負責老師", "審核人員"):
         assert role in text
     for area in ("### A.", "### B.", "### C.", "### D.", "### E.", "### F.", "### G."):
         assert area in text

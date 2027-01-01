@@ -47,13 +47,13 @@ async def main() -> int:
         for name, artist_id in result.relinked:
             print(f"   ↪ 交件紀錄改接到 {who(artist_id)} 的子任務：{name}")
         for artist_id in result.archived:
-            print(f"   ✕ 封存子任務：{who(artist_id)}（已不在母任務的關聯藝人）")
+            print(f"   ✕ 封存子任務：{who(artist_id)}（已不在母任務的執行人員）")
         if result.synced:
             print(f"   ⇄ 同步欄位：{'、'.join(result.synced)}")
         if result.resent:
             print("   ↻ 重送通知轉給每份子任務")
         if result.staff_notified:
-            print("   ✉ 通知相關同仁一次")
+            print("   ✉ 通知知會人員一次")
         for artist_id in result.closed:
             print(f"   ⊘ 子任務跟著母任務改成{parent.status}：{who(artist_id)}")
         for artist_id in result.restored:

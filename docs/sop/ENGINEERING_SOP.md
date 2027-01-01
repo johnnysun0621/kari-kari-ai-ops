@@ -115,9 +115,9 @@ flowchart LR
 
 | 操作 | 進入點 | 擋下條件 | Notion 寫入 | 其他人收到 |
 |---|---|---|---|---|
-| **收到任務**（`task_receipt:{id}`） | `tasks_artist.TaskReceiptButton` | 不是關聯藝人；`Discord 顯示` 已取消（已回報）；狀態不在 尚未開始／進行中／待提交／空白 | Tasks `任務狀態`=進行中、`Discord 收到時間`=now；Audit「藝人收到任務」 | 無。同任務舊通知刪除 |
+| **收到任務**（`task_receipt:{id}`） | `tasks_artist.TaskReceiptButton` | 不是執行人員；`Discord 顯示` 已取消（已回報）；狀態不在 尚未開始／進行中／待提交／空白 | Tasks `任務狀態`=進行中、`Discord 收到時間`=now；Audit「藝人收到任務」 | 無。同任務舊通知刪除 |
 | **有問題・無法配合**（`task_concern:{id}`） | `TaskConcernButton` → `open_concern_modal` → Modal | `Discord 顯示` 已取消；狀態是待審核／需修改（`task_bundle.CONCERN_STATUSES`）。預查 `get_task_brief` 最多等 `CONCERN_PRECHECK_SECONDS`（1.5 秒），逾時直接跳 Modal、送出時再擋（M3-32） | 送出才寫，見下 | — |
-| Modal **這筆任務哪裡不行呢？**：**哪裡不行？**（Select，必選：`task_bundle.CONCERN_REASONS` 時間撞到／想延期／內容看不懂／其他）＋**想補充的話（可以不填）**（TextInput，非必填） | `TaskConcernModal.on_submit` | 不是關聯藝人；`Discord 顯示` 已取消（`ALREADY_REPORTED_REPLY`）；狀態不在 `CONCERN_STATUSES`（`CONCERN_BLOCKED_REPLY`）；原因與補充都空 | 原因文字 `concern_reason_text`：`{原因}：{補充}`／`{原因}`／`其他（藝人沒有補充）`。內頁追加 heading「藝人回覆」＋段落；**非已逾期**：`任務狀態`=尚未開始、`Discord 顯示`=false、清 `Discord 通知時間`／`收到時間`／`提醒確認(From 藝人)`；**已逾期**：只寫藝人回覆（`KEEP_STATUS_ON_CONCERN`）；Audit「藝人回報任務問題」 | 營運內部通知 `🟥 要處理｜藝人回報任務問題：{任務}` |
+| Modal **這筆任務哪裡不行呢？**：**哪裡不行？**（Select，必選：`task_bundle.CONCERN_REASONS` 時間撞到／想延期／內容看不懂／其他）＋**想補充的話（可以不填）**（TextInput，非必填） | `TaskConcernModal.on_submit` | 不是執行人員；`Discord 顯示` 已取消（`ALREADY_REPORTED_REPLY`）；狀態不在 `CONCERN_STATUSES`（`CONCERN_BLOCKED_REPLY`）；原因與補充都空 | 原因文字 `concern_reason_text`：`{原因}：{補充}`／`{原因}`／`其他（藝人沒有補充）`。內頁追加 heading「藝人回覆」＋段落；**非已逾期**：`任務狀態`=尚未開始、`Discord 顯示`=false、清 `Discord 通知時間`／`收到時間`／`提醒確認(From 藝人)`；**已逾期**：只寫藝人回覆（`KEEP_STATUS_ON_CONCERN`）；Audit「藝人回報任務問題」 | 營運內部通知 `🟥 要處理｜藝人回報任務問題：{任務}` |
 | **看任務內容…**（`bundle_detail:{id}`） | `tasks_artist` bundle select | 任務已結案 | 無 | 無 |
 | **✅ 全部收到**／**收下剩下 N 筆**（`bundle_receive:{id}`） | `receive_bundle()` | 已回報或 `Discord 顯示` 取消的略過 | 每筆同「收到任務」，Audit 註記「合併通知全部收到」 | 無 |
 | **⚠️ 哪一筆不行？**（`bundle_concern:{id}`） | bundle concern select | 同「有問題・無法配合」 | 同 Modal | 同 Modal |
@@ -128,7 +128,7 @@ flowchart LR
 | 操作 | 進入點 | Notion 寫入 | 備註 |
 |---|---|---|---|
 | 第一段 **全部收到**／**哪一筆不行？** | 同合併通知（`KIND_BRIEFING`） | 同上 | 處理完 `briefing.show_reminders()` 刪掉第一段、發第二段 |
-| **看任務內容…**（`briefing_detail:{日期}`） | `cogs/briefing.py` | 無 | 檢視者須是關聯藝人或相關同仁 |
+| **看任務內容…**（`briefing_detail:{日期}`） | `cogs/briefing.py` | 無 | 檢視者須是執行人員或知會人員 |
 | **⚠️ 這筆不行** | `TaskConcernButton` | 同 Modal | 早報該行劃掉；全部回報就自動算已讀 |
 | **👌 我看完了**（`briefing_ack:{日期}`） | `ack_briefing()` | 每筆（未回報的）`提醒確認(From 藝人)` 追加 `早報｜時間｜藝人`；Audit「藝人確認每日早報」 | 舊早報按了回「這是之前的早報」；沒按的話隔天列進營運早報「👀 昨天的早報沒看」 |
 
@@ -161,7 +161,7 @@ flowchart LR
 | 操作 | 進入點 | Notion | 其他人收到 |
 |---|---|---|---|
 | **💬 開始問小律**（`xiaolu:start`） | `course_qa` | 讀 Artists；合約狀態 未簽／暫停／封存 擋下 | 無；建私人討論串 `小律｜{名稱}` |
-| 在討論串打字 | `course_qa.on_message` | 讀 Tasks（`Discord 顯示`＋關聯藝人＋內頁）、Projects、People | 無；在公開頻道打字的訊息會被刪除並導到討論串 |
+| 在討論串打字 | `course_qa.on_message` | 讀 Tasks（`Discord 顯示`＋執行人員＋內頁）、Projects、People | 無；在公開頻道打字的訊息會被刪除並導到討論串 |
 | **回報問題** → Modal **回報小律的回答**／**問題說明** | `course_qa` | 布告欄新增：Name=`AI 回報｜藝人｜時間`、類別=🙋 使用回饋、狀態=未處理；不存原問題與完整回答 | 無即時通知 |
 
 ### 布告欄
@@ -203,7 +203,7 @@ flowchart LR
 3. **選擇 Notion 任務類型…**（讀 Tasks `任務類型` 選項）／**↩️ 返回候選時段**
 4. 課程（`COURSE_TASK_TYPE`）：**選擇課程類型…**（Tasks `課程類別` 選項）→ **選擇課程培訓 Project…**（Projects `專案類型`=課程培訓、未結案）→ **選擇老師／確認對象…**（People `身份類型` ∈ 老師、公司成員）→ Modal **課程安排設定**（**課程名稱**）
 5. 其他類型：**選擇候選時段…**（單選）→ Modal **建立安排 Task 草稿**（**任務名稱**、**開始時間**、**地點／連結（選填）**）
-- 寫 Tasks：`任務名稱`、`任務狀態`=尚未開始、`任務類型`、`關聯藝人`、`是否開放提交`=false、`Discord 顯示`=false；課程另有 `課程類別`、`負責老師`、`關聯專案`（**無日期**）；其他類型有 `開始日`、`截止日`。內頁：heading「任務說明」＋安排來源等系統行（藝人端過濾）
+- 寫 Tasks：`任務名稱`、`任務狀態`=尚未開始、`任務類型`、`執行人員`、`是否開放提交`=false、`Discord 顯示`=false；課程另有 `課程類別`、`負責老師`、`關聯專案`（**無日期**）；其他類型有 `開始日`、`截止日`。內頁：heading「任務說明」＋安排來源等系統行（藝人端過濾）
 - `scheduling_sla.register_task`；Audit「建立課程 Task」／「建立安排 Task 草稿」
 - 回覆附 Notion 連結；藝人不會收到任何東西
 
@@ -259,13 +259,13 @@ flowchart LR
 
 | 營運改的 | 偵測 | 條件 | bot 做什麼 |
 |---|---|---|---|
-| 勾 Tasks `Discord 顯示` | check_loop 派發（≤30 分） | 狀態 ∈ active 或空白、`Discord 通知時間` 空白、這輪沒批次重送過 | 派發（見下）。全部 `關聯藝人` 都送到才寫 `Discord 通知時間` |
+| 勾 Tasks `Discord 顯示` | check_loop 派發（≤30 分） | 狀態 ∈ active 或空白、`Discord 通知時間` 空白、這輪沒批次重送過 | 派發（見下）。全部 `執行人員` 都送到才寫 `Discord 通知時間` |
 | 取消 `Discord 顯示` | check_loop 派發前 | 有 `通知時間` 或 `收到時間` | 清兩個時間與 `提醒確認`、清送達紀錄與公告紀錄；Audit「取消派發」。不刪藝人已收到的私訊 |
-| 勾 `是否開放提交` | check_loop 課後作業（≤30 分） | `Discord 顯示`、有關聯藝人、未結案、沒通知過（`.state/task_assignment_notifications.json`） | 私訊「📚 作業開放囉」（課程類型才加「老師的」）。每筆只發一次；同一輪又在派發 → 只發一張作業卡（M2-15） |
+| 勾 `是否開放提交` | check_loop 課後作業（≤30 分） | `Discord 顯示`、有執行人員、未結案、沒通知過（`.state/task_assignment_notifications.json`） | 私訊「📚 作業開放囉」（課程類型才加「老師的」）。每筆只發一次；同一輪又在派發 → 只發一張作業卡（M2-15） |
 | 勾 `重送通知` | check_loop 批次重送（派發之前） | 欄位存在 | 先取消勾選；略過未顯示或已結案；`reset_task_discord_notification` 後派發；營運內部通知 `🔁 **批次重送結果**`；Audit「批次重送任務通知」 |
 | 改 `審核狀態`（Submissions） | review_poll（1 分） | 狀態 ∈ 通過／需修改／退回、`是否最新版`、`審核通知時間` 空白、`審核回饋`／`審核者`／`審核來源` 至少一個有值 | Tasks 狀態（通過→已完成並清修改期限；需修改／退回→需修改，`修改期限` 空白就補 now+`REVIEW_DEFAULT_REVISION_DAYS`）；私訊藝人；寫 `審核來源`、`審核通知時間`；Audit「審核結果通知」 |
 | 填 `審核人員` | 交件當下、10:00 催辦 | People `身份類型` ∈ 公司成員、老師 且有 ID | 私訊審核通知與每日催辦；沒有可通知的人 → 營運內部通知或營運早報 📮 |
-| 填 `相關同仁` | 派發時 | People 有 ID | 同仁知會（無按鈕）、每日同仁早報。派發後才加的人要重送才收得到 |
+| 填 `知會人員` | 派發時 | People 有 ID | 同仁知會（無按鈕）、每日同仁早報。派發後才加的人要重送才收得到 |
 | 改 `截止日`／`提交期限`／`修改期限`／`提前交件`／`提醒規則` | check_loop 截止提醒 | 見下方「追蹤期限」 | 重新計算提醒階段（去重 key 含期限日，改期限會重新觸發） |
 | 手動改 `任務狀態` | 各查詢 | — | 已完成／已完成發文／已封存：離開所有 active 查詢；改回進行中但沒延期 → 下一輪再改回已逾期 |
 | 布告欄新增或修改 | bulletin sync（5 分） | 非封存、`類別` ≠ 🙋 使用回饋 | 指紋（Name、類別、狀態、Date、人員、置頂、url）變了才發或編輯；內文修改不偵測 |
@@ -277,7 +277,7 @@ flowchart LR
 - 同一位藝人 1 筆 → 任務卡；2 筆以上 → 合併訊息（最多 25 筆一則）
 - 送之前刪掉同任務發給同一人的舊訊息（`clear_old_notifications`）
 - 第一次有人收到：`scheduling_sla.mark_completed`；公開類型（`PUBLIC_TASK_TYPES`）貼公告區一次並記 `public_announced`
-- 關聯藝人缺 ID：其他人照送，`_warn_missing_artists` 發 `🟥 要處理｜有藝人收不到任務`（同一組名單只發一次）
+- 執行人員缺 ID：其他人照送，`_warn_missing_artists` 發 `🟥 要處理｜有藝人收不到任務`（同一組名單只發一次）
 - 全部沒人可通知：`🟥 要處理｜任務通知送不出去`（記憶體去重，重開會再發一次）
 
 ### 追蹤期限（`repositories.task_action_deadline`）
@@ -304,7 +304,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | 月度時間池催填 | 每輪 | `reminders._check_monthly_pool_deadlines` | 進行中收集、藝人該月沒有時段 | 截止前 `REMIND_BEFORE_DEADLINE_HOURS`（6）小時、截止後各私訊一次；全員填完發收齊 | `collection_notice_once`；截止或收齊後移除收集 |
 | 排課 SLA | 每輪 | `_check_scheduling_sla` | 收集截止 12 小時沒比對；任務 48、72 小時沒完成 | 營運內部通知純文字 | `sent_events`；派發成功即 `mark_completed`（M1-11） |
-| 共用作業拆分 | 每輪（重送、派發前） | `reminders._split_shared_tasks` → `task_split.run_once` | `TASK_SPLIT_ENABLED=1`、任務總表有「母任務」「子任務」；`repositories.task_needs_split`：Discord 顯示、2 位以上藝人、未結案、勾是否開放提交或 `expects_submission`；已拆的母任務每輪整理 | 每位藝人建子任務（複製 `task_split.SYNC_FIELDS`，不含相關同仁、內頁）；既有交件依提交藝人改接、子任務狀態照那人最新一筆；母任務改過的欄位推給子任務；加藝人補建、移除封存；母任務的重送通知轉給子任務；母任務未派發時只通知相關同仁；子任務全結案母任務改已完成；母任務被改成已取消／已封存（`repositories.get_closed_split_parents`，只查任務狀態真的有的選項——LURASUPA 沒有「已取消」，帶了會 400）→ `task_split.close_children` 把開著的子任務改成同狀態，原狀態記在 `task_split.json`，母任務改回來時恢復；Audit「共用作業拆分｜…」 | `.state/task_split.json` 存每份母任務上次的欄位快照，只推有變的欄位；沒有快照時只記不推。上線前用 `scripts/preview_task_split.py` 預覽 |
+| 共用作業拆分 | 每輪（重送、派發前） | `reminders._split_shared_tasks` → `task_split.run_once` | `TASK_SPLIT_ENABLED=1`、任務總表有「母任務」「子任務」；`repositories.task_needs_split`：Discord 顯示、2 位以上藝人、未結案、勾是否開放提交或 `expects_submission`；已拆的母任務每輪整理 | 每位藝人建子任務（複製 `task_split.SYNC_FIELDS`，不含知會人員、內頁）；既有交件依提交藝人改接、子任務狀態照那人最新一筆；母任務改過的欄位推給子任務；加藝人補建、移除封存；母任務的重送通知轉給子任務；母任務未派發時只通知知會人員；子任務全結案母任務改已完成；母任務被改成已取消／已封存（`repositories.get_closed_split_parents`，只查任務狀態真的有的選項——LURASUPA 沒有「已取消」，帶了會 400）→ `task_split.close_children` 把開著的子任務改成同狀態，原狀態記在 `task_split.json`，母任務改回來時恢復；Audit「共用作業拆分｜…」 | `.state/task_split.json` 存每份母任務上次的欄位快照，只推有變的欄位；沒有快照時只記不推。上線前用 `scripts/preview_task_split.py` 預覽 |
 | 批次重送 | 每輪（派發前） | `_check_batch_resend` | 勾 `重送通知` | 見「Notion 欄位變更觸發的流程」 | 先取消勾選；`_resent_this_round` |
 | 任務派發 | 每輪 | `_check_task_dispatch_notifications` | 見「Notion 欄位變更觸發的流程」 | 任務卡、合併通知、同仁知會、公告 | `Discord 通知時間`＋`dispatch_delivered` |
 | 課後作業通知 | 每輪 | `_check_task_assignment_notifications` | 見「Notion 欄位變更觸發的流程」 | 作業卡 | assignment state |
@@ -315,7 +315,7 @@ flowchart LR
 | 清除任務已刪除的提交 | 每輪 | `_cleanup_orphan_submissions` | Submissions `關聯任務` 空白、建立超過 1 小時、有這個欄位（M4-20） | 移到 Notion 垃圾桶（`archived`）；Audit「清除提交｜{提交名稱}」，操作類型「更新」；Drive 檔案不動 | 已在垃圾桶的查不到；重複封存當成功 |
 | Drive 健康檢查 | 10:00 後一次 | `_check_drive_health` | 有設 `GOOGLE_DRIVE_ROOT_FOLDER_ID` | 失敗 `⚙️ 系統警告｜Google Drive 健康檢查失敗`；恢復改成 🟢 | 一天一次 |
 | 藝人早報 | `DAILY_BRIEFING_HOUR`（9） | `briefing.send_daily_briefings` | 見下 | 私訊；寫 `提醒確認` | `daily_runs`，一天 3 次重試 |
-| 同仁早報 | 同上 | 同上 | 相關同仁的任務（無「還沒按收到」） | 私訊，無確認按鈕 | 同上 |
+| 同仁早報 | 同上 | 同上 | 知會人員的任務（無「還沒按收到」） | 私訊，無確認按鈕 | 同上 |
 | 營運早報 | `OPS_BRIEFING_TIME`（09:30） | `ops_briefing.send_ops_briefing` | 見下 | 營運內部通知；刪前一天 | 同上 |
 | 每日催辦 | `DAILY_NAG_HOUR`（10） | `_send_daily_nags` | 待審核、最新版、≥`REVIEW_REMINDER_AFTER_HOURS`（24）、任務 active | 審核人私訊 `⏰ **每日待審核提醒**`；第 3 次仍失敗記 `ops_review_unreachable`（M4-19） | `daily_runs.delivered` |
 | 課後提醒老師 | 結束 +2 小時，之後 10:00 | `_check_teacher_post_class` | 專案類型含 課程培訓、未結案、`截止日`+`TEACHER_REMINDER_AFTER_HOURS` 已過、7 天內 | 私訊負責老師 `📝 **課後提醒**`；滿 7 次升級到營運早報 🎓 | `teacher_reminders` |
@@ -355,7 +355,7 @@ flowchart LR
 | 🔴 仍逾期 | 其他已逾期，依藝人計數 |
 | 🛠 修改期限已過 | 需修改且 `修改期限` < now |
 | 📮 待審核超過 N 小時，沒人負責 | 待審核超過門檻，且沒有可通知的審核人，或在 `ops_review_unreachable` |
-| 📌 藝人還沒按收到超過 3 天 | 有關聯藝人、`Discord 顯示`、未收到、通知時間 ≥ 3 天 |
+| 📌 藝人還沒按收到超過 3 天 | 有執行人員、`Discord 顯示`、未收到、通知時間 ≥ 3 天 |
 | 👀 昨天的早報沒看 | `briefing_unread` |
 | 🎓 老師的課後作業 | `ops_teacher_notes` |
 | 🗓 時間池 | 進行中收集的進度 |
@@ -387,8 +387,8 @@ flowchart LR
 | 提醒規則 | multi_select | 營運 | 額外提醒階段：3 天前、1 天前、當天、逾期 |
 | Discord 通知時間、Discord 收到時間 | date | bot | 派發完成、藝人收到 |
 | 提醒確認(From 藝人) | rich_text | bot | 早報送出與已讀紀錄，一行 `{階段}｜時間｜已發送給 N 人／藝人`，階段如 `早報・1 天前`（M3-33；舊資料只有 `早報`） |
-| 關聯藝人 | relation → Artists | 營運；時間池 | 派發、早報、交件對象 |
-| 相關同仁 | relation → People | 營運 | 知會、同仁早報。共用作業拆分後只留在母任務，同仁只收一次 |
+| 執行人員（舊名 關聯藝人，兩個都認得） | relation → Artists | 營運；時間池 | 派發、早報、交件對象 |
+| 知會人員（舊名 相關同仁，兩個都認得） | relation → People | 營運 | 知會、同仁早報。共用作業拆分後只留在母任務，同仁只收一次 |
 | 母任務、子任務 | relation（自我關聯，開啟「子項目」） | bot（M4-25 拆分） | 要交件、2 位以上藝人的任務拆成每人一份子任務（`services/task_split`）。有子任務＝母任務，`repositories.hidden_from_task_flows` 讓它不進藝人端、派發、提醒、逾期、早報、`/任務總覽`；子任務內頁空白時讀母任務內頁。欄位不存在時讀成空清單，行為同以前 |
 | 審核人員 | relation → People | 營運 | 交件通知、催辦（身份類型 公司成員／老師） |
 | 負責老師 | relation → People | 時間池 | 課後提醒 |

@@ -101,7 +101,7 @@ def _has_ack_button(message, day: str) -> bool:
 
 
 async def _can_view(discord_user_id: int, task: repositories.TaskItem) -> bool:
-    """關聯藝人或相關同仁才看得到這筆任務的詳細。"""
+    """執行人員或知會人員才看得到這筆任務的詳細。"""
     artist = await repositories.find_artist_by_discord_id(discord_user_id)
     if artist is not None and artist.page_id in task.artist_page_ids:
         return True
@@ -532,7 +532,7 @@ async def send_daily_briefings(client: discord.Client, now: datetime, *, final: 
 async def _send_staff_briefings(
     client, state: dict, tasks, queued: set[str], day: date, now: datetime,
 ) -> tuple[int, int]:
-    """相關同仁每人每天一則（M3-25 第三階段）；取代逐階段的同仁提醒。沒有「我都看到了」。回傳（送出, 失敗）。"""
+    """知會人員每人每天一則（M3-25 第三階段）；取代逐階段的同仁提醒。沒有「我都看到了」。回傳（送出, 失敗）。"""
     staff_ids = sorted({pid for task in tasks if task.discord_visible for pid in task.staff_page_ids})
     if not staff_ids:
         return 0, 0

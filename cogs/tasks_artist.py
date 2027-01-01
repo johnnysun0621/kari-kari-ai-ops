@@ -146,7 +146,7 @@ async def notify_staff(
     artist_content: str,
     staff: list[repositories.PersonItem] | None = None,
 ) -> int:
-    """私訊任務的相關同仁（M6-05）。沒有按鈕：收到／延期按鈕只認藝人。
+    """私訊任務的知會人員（M6-05）。沒有按鈕：收到／延期按鈕只認藝人。
 
     沒有 Discord ID 的同仁略過，單人失敗不影響其他人；回傳實際送出幾則。
     """
@@ -162,7 +162,7 @@ async def notify_staff(
             await user.send(content)
             sent += 1
         except Exception:
-            logger.exception("相關同仁通知失敗：%s／%s", task.name, person.name)
+            logger.exception("知會人員通知失敗：%s／%s", task.name, person.name)
     return sent
 
 
@@ -177,7 +177,7 @@ async def _send_staff_dm(bot, person, tasks: list[repositories.TaskItem], artist
             content = task_bundle.staff_bundle_text(tasks, artist_names, _deadline_fn())
         message = await user.send(content)
     except Exception:
-        logger.exception("相關同仁通知失敗：%s", person.name)
+        logger.exception("知會人員通知失敗：%s", person.name)
         return False
     now = datetime.now(config.get_tenant().tz)
     state = notification_log.shared()
@@ -879,7 +879,7 @@ def task_bucket_sections(
             if name_of_artist is not None:
                 names = [name_of_artist.get(pid, "") for pid in task.artist_page_ids]
                 names = [n for n in names if n]
-                extra = "、".join(names) or "（未關聯藝人）"
+                extra = "、".join(names) or "（未選執行人員）"
             if repositories.awaiting_submission_open(task):
                 # M4-24：要交的作業還沒開放，藝人才不會以為交過了、或到處找交件按鈕
                 extra = f"{extra}｜{NOT_OPEN_MARK}" if extra else NOT_OPEN_MARK
@@ -973,7 +973,7 @@ class DispatchOutcome:
     """單筆任務派發通知的結果；供背景 loop 與 /任務通知重送 共用同一套發送邏輯。
 
     notifyable_*：這一輪要送的人（已經送到的不算，M2-15）。
-    missing_artists：關聯藝人裡沒有 Discord User ID（或找不到）的人，送不到，任務就還沒派發完成。
+    missing_artists：執行人員裡沒有 Discord User ID（或找不到）的人，送不到，任務就還沒派發完成。
     """
     notifyable_artists: list[repositories.Artist] = field(default_factory=list)
     sent: int = 0
@@ -985,7 +985,7 @@ class DispatchOutcome:
 
     @property
     def is_complete(self) -> bool:
-        # 有藝人時只看藝人（同仁發失敗不擋）；每一位關聯藝人都要送到，缺 ID 的人補上之前都不算完成。
+        # 有藝人時只看藝人（同仁發失敗不擋）；每一位執行人員都要送到，缺 ID 的人補上之前都不算完成。
         if self.has_artists or self.notifyable_artists:
             return self.sent == len(self.notifyable_artists) and not self.missing_artists
         return bool(self.has_staff or self.notifyable_staff) and self.staff_sent == len(self.notifyable_staff)
@@ -1003,11 +1003,11 @@ async def send_task_notifications(
     """這一輪要通知的任務，依收件人分組送出（M3-27）。
 
     同一位藝人 1 筆 → 原本的任務卡；2 筆以上 → 一則合併訊息（最多 25 筆一則）。
-    相關同仁同樣分組（課後作業通知不發同仁，跟原本一樣）。送之前先刪掉同一任務發給同一個人的舊通知。
+    知會人員同樣分組（課後作業通知不發同仁，跟原本一樣）。送之前先刪掉同一任務發給同一個人的舊通知。
     回傳每筆任務的結果；None 代表那筆沒有任何有效收件人（藝人與同仁都沒有，或都缺 Discord User ID）。
 
     派發（kind=dispatch，M2-15）：
-    - 逐一記錄送到誰，已送到的人下一輪不重送；每一位關聯藝人都送到才寫「Discord 通知時間」。
+    - 逐一記錄送到誰，已送到的人下一輪不重送；每一位執行人員都送到才寫「Discord 通知時間」。
     - artist_kind=assignment：同一輪又剛好開放交件時，藝人只收一張作業卡（同仁照常收知會）。
     - 通告／演出第一次有人收到就貼公告區，之後重送不重貼。
     課後作業（kind=assignment）由呼叫端記錄。
@@ -1188,7 +1188,7 @@ class TaskResendView(discord.ui.View):
         outcome = await send_task_notification(interaction.client, task)
         if outcome is None:
             await interaction.followup.send(
-                f"❌ **{task.name}** 找不到有效的關聯藝人或 Discord User ID，請先回 Notion 補齊後再重送。",
+                f"❌ **{task.name}** 找不到有效的執行人員或 Discord User ID，請先回 Notion 補齊後再重送。",
                 ephemeral=True,
             )
             return
@@ -1322,7 +1322,7 @@ class TasksCog(commands.Cog):
         )
         await interaction.followup.send(pages[0], view=view, ephemeral=True)
 
-    @app_commands.command(name="任務通知重送", description="管理端：選擇任務重新通知關聯藝人")
+    @app_commands.command(name="任務通知重送", description="管理端：選擇任務重新通知執行人員")
     @app_commands.default_permissions(administrator=True)
     @is_admin()
     @app_commands.describe(關鍵字="用任務名稱片段縮小範圍；任務多的時候用這個比翻頁快")

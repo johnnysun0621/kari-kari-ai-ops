@@ -40,7 +40,7 @@ async def collect(now: datetime, state: dict) -> ops_briefing.OpsBriefing:
             b.new_overdue.append(ops_briefing.task_line(
                 task.page_id, _names(task, artist_map), task.name, ui_text.deadline_text(task, now), "新逾期", task.url))
         else:
-            for name in _names(task, artist_map) or ["（未關聯藝人）"]:
+            for name in _names(task, artist_map) or ["（未選執行人員）"]:
                 b.still_overdue_counts[name] = b.still_overdue_counts.get(name, 0) + 1
 
     closed_cutoff = now + timedelta(days=ops_briefing.SUBMISSION_CLOSED_DAYS)
@@ -87,7 +87,7 @@ async def collect(now: datetime, state: dict) -> ops_briefing.OpsBriefing:
 
     cutoff = now - timedelta(days=ops_briefing.UNRECEIVED_DAYS)
     for task in tasks:
-        # 只看有關聯藝人的：只派給相關同仁的任務沒有「收到任務」按鈕，不會有人按
+        # 只看有執行人員的：只派給知會人員的任務沒有「收到任務」按鈕，不會有人按
         if (task.artist_page_ids and task.discord_visible and task.discord_acknowledged_at is None
                 and task_notifications.can_acknowledge(task)
                 and task.discord_notified_at and task.discord_notified_at <= cutoff):
@@ -159,7 +159,7 @@ class OpsDetailSelect(
         artist_map = await repositories.get_artist_map()
         now = datetime.now(config.get_tenant().tz)
         detail = task_query.task_detail_text(task, deadline_text=ui_text.deadline_text(task, now), body=task.description)
-        names = "、".join(_names(task, artist_map)) or "（未關聯藝人）"
+        names = "、".join(_names(task, artist_map)) or "（未選執行人員）"
         extra = f"\n\n藝人：{names}" + (f"\n🔗 Notion：{task.url}" if task.url else "")
         embed = discord.Embed(description=(detail + extra)[:4000], color=0x5865F2)
         embed.set_footer(text="再選別筆會換成那一筆")

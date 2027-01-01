@@ -336,7 +336,7 @@ def test_briefing_lines_link_to_notion_but_select_labels_stay_plain():
 
 def test_briefing_without_url_stays_plain():
     line = ops_briefing.task_line("t1", [], "任務", "", "新逾期")
-    assert line.linked == line.text == "（未關聯藝人）｜任務"
+    assert line.linked == line.text == "（未選執行人員）｜任務"
 
 
 def test_briefing_drops_links_when_too_long():

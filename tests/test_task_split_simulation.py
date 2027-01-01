@@ -41,7 +41,7 @@ TASK_SCHEMA = {
     "任務名稱": "title", "任務狀態": "select", "任務類型": "select", "課程類別": "select",
     "開始日": "date", "截止日": "date", "提交期限": "date", "修改期限": "date",
     "Discord 顯示": "checkbox", "是否開放提交": "checkbox", "提前交件": "checkbox", "重送通知": "checkbox",
-    "提醒規則": "multi_select", "關聯藝人": "relation", "相關同仁": "relation", "審核人員": "relation",
+    "提醒規則": "multi_select", "執行人員": "relation", "知會人員": "relation", "審核人員": "relation",
     "負責老師": "relation", "關聯專案": "relation", "提交紀錄": "relation", "母任務": "relation",
     "子任務": "relation", "提醒確認(From 藝人)": "rich_text", "Discord 通知時間": "date",
     "Discord 收到時間": "date", "最新提交 URL": "url", "Google Drive Folder": "url", "專案類型": "rollup",
@@ -251,10 +251,10 @@ class Sim:
              notified: datetime | None = None, staff: list[str] | None = None, body: str = "練習內容：每天 30 分鐘") -> str:
         props = {
             "任務名稱": _t(name), "任務狀態": _sel(status), "Discord 顯示": {"checkbox": visible},
-            "是否開放提交": {"checkbox": open_submit}, "關聯藝人": _rel(artists),
+            "是否開放提交": {"checkbox": open_submit}, "執行人員": _rel(artists),
             "提交期限": _d(deadline, has_time), "截止日": _d(deadline + timedelta(days=1) if deadline else None, has_time),
             "提醒規則": {"multi_select": [{"name": "1 天前"}]},
-            "審核人員": _rel([self.staff_person("審核人")]), "相關同仁": _rel(staff or []),
+            "審核人員": _rel([self.staff_person("審核人")]), "知會人員": _rel(staff or []),
         }
         if project_type:
             props["關聯專案"] = _rel([self.project(project_type, artists)])
@@ -546,7 +546,7 @@ def edit_scenario(kind: str, n: int = 8):
             s.check("母任務改名→子任務同名", all(s.child_of(tid, a).name == "週練習（改名）" for a in arts))
         elif kind == "加 3 人":
             new = s.make_artists(3)
-            s.set_task(tid, {"關聯藝人": _rel(arts + new)})
+            s.set_task(tid, {"執行人員": _rel(arts + new)})
             s.split_round()
             added = [s.child_of(tid, a) for a in new]
             s.check("新加的人各補一份", all(added))
@@ -554,7 +554,7 @@ def edit_scenario(kind: str, n: int = 8):
             pending, _ = task_notifications.find_dispatch_tasks(s.active(), {})
             s.check("派發只送新加的人", {t.page_id for t in pending} == {c.page_id for c in added if c})
         elif kind == "拿掉 2 人":
-            s.set_task(tid, {"關聯藝人": _rel(arts[2:])})
+            s.set_task(tid, {"執行人員": _rel(arts[2:])})
             s.split_round()
             s.check("拿掉的人那份改已封存", all(s.get_task(kids[a].page_id).status == "已封存" for a in arts[:2]))
             def shown(a):  # /我的任務 畫面上的分區（已封存不顯示）
@@ -564,9 +564,9 @@ def edit_scenario(kind: str, n: int = 8):
             s.check("其他人畫面照樣看得到自己那份", all(len(shown(a)) == 1 for a in arts[2:]))
             s.check("其他人不受影響", all(s.child_of(tid, a).status == "進行中" for a in arts[2:]))
         elif kind == "拿掉再加回":
-            s.set_task(tid, {"關聯藝人": _rel(arts[1:])})
+            s.set_task(tid, {"執行人員": _rel(arts[1:])})
             s.split_round()
-            s.set_task(tid, {"關聯藝人": _rel(arts)})
+            s.set_task(tid, {"執行人員": _rel(arts)})
             s.split_round()
             back = s.child_of(tid, arts[0])
             s.check("加回來的人拿到一份新的（不是停在已封存）", back is not None and back.status == "進行中")

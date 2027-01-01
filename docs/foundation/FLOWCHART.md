@@ -69,7 +69,7 @@ flowchart TD
     Start(["控方例會／月度規劃"]) --> Build["在 Notion Tasks 建任務<br/>或用 /時間交集查詢 建草稿"]
     Build --> Draft["草稿狀態<br/>Discord 顯示 = false"]
 
-    Draft --> Fill["補齊：任務說明、關聯藝人<br/>截止日（同仁填 相關同仁）"]
+    Draft --> Fill["補齊：任務說明、執行人員<br/>截止日（同仁填 知會人員）"]
     Fill --> NeedEarly{"要先審核嗎？"}
 
     NeedEarly -->|"是<br/>勾 提前交件"| Early["死線 = 提交期限<br/>或 截止日 − 5 天"]
@@ -82,7 +82,7 @@ flowchart TD
     Gate -->|否| Hidden["藝人完全看不到<br/>也不佔用他的可配合時段"]
     Hidden -.控方補完再勾.-> Gate
 
-    Gate -->|是| Dispatch["背景輪詢 ≤30 分鐘<br/>私訊每位關聯藝人＋相關同仁"]
+    Gate -->|是| Dispatch["背景輪詢 ≤30 分鐘<br/>私訊每位執行人員＋知會人員"]
     Dispatch --> Notify["通知含：任務名・類型・死線<br/>任務說明・交件指引<br/>按鈕：收到任務 ／ 有問題"]
 
     Notify --> Ack{"藝人按收到任務？"}

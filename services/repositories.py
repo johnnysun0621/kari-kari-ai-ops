@@ -3,6 +3,7 @@
 Notion 欄位名稱是中文（與正式資料庫完全一致），若 Notion 端改名，只需改這裡。
 """
 import asyncio
+import functools
 import logging
 import time
 from io import BytesIO
@@ -141,6 +142,29 @@ def _read_date_value(page: dict, name: str, key: str = "start") -> DateValue:
 
 def _read_relation_ids(page: dict, name: str) -> list[str]:
     return [r["id"] for r in page["properties"].get(name, {}).get("relation", [])]
+
+
+def _read_renamed_relation_ids(page: dict, names: tuple[str, ...]) -> list[str]:
+    """讀改過名的關聯欄位：names 由新到舊，用頁面上第一個存在的。"""
+    for name in names:
+        if name in page["properties"]:
+            return _read_relation_ids(page, name)
+    return []
+
+
+async def _with_task_artist_property(call):
+    """用「執行人員」的欄位名稱呼叫 Notion；Notion 明確說找不到這一欄，才改用舊名再試一次。
+
+    `call(欄位名稱)` 回傳 coroutine。欄位名稱不對時 Notion 整個請求回 400、什麼都不會寫入，
+    所以建立任務重試也不會多建一筆。其他錯誤照樣往外丟。
+    """
+    for name in TASK_ARTIST_PROPERTIES[:-1]:
+        try:
+            return await call(name)
+        except NotionAPIError as e:
+            if e.status_code != 400 or name not in str(e):
+                raise
+    return await call(TASK_ARTIST_PROPERTIES[-1])
 
 
 def _read_url(page: dict, name: str) -> str:
@@ -919,7 +943,7 @@ class TaskItem:
     teacher_page_ids: list[str] = field(default_factory=list)
     reviewer_page_ids: list[str] = field(default_factory=list)
     artist_page_ids: list[str] = field(default_factory=list)
-    # M6-05：相關同仁（People）。只拿來發 Discord 私訊，不影響藝人端查詢與時段比對。
+    # M6-05：知會人員（People，舊名「相關同仁」）。只拿來發 Discord 私訊，不影響藝人端查詢與時段比對。
     staff_page_ids: list[str] = field(default_factory=list)
     project_page_ids: list[str] = field(default_factory=list)
     # 關聯專案 的 專案類型，由 Notion 的 rollup（show_unique）帶進來，決定任務的分類。
@@ -1053,8 +1077,8 @@ def _to_task(page: dict) -> TaskItem:
         course_meeting_page_ids=_read_relation_ids(page, "課程與會議記錄"),
         teacher_page_ids=_read_relation_ids(page, "負責老師"),
         reviewer_page_ids=_read_relation_ids(page, "審核人員"),
-        artist_page_ids=_read_relation_ids(page, TASK_ARTIST_PROPERTY),
-        staff_page_ids=_read_relation_ids(page, TASK_STAFF_PROPERTY),
+        artist_page_ids=_read_renamed_relation_ids(page, TASK_ARTIST_PROPERTIES),
+        staff_page_ids=_read_renamed_relation_ids(page, TASK_STAFF_PROPERTIES),
         project_page_ids=_read_relation_ids(page, "關聯專案"),
         project_types=_read_rollup_select_names(page, TASK_PROJECT_TYPE_PROPERTY),
         start=start.value,
@@ -1114,13 +1138,16 @@ TASK_REMINDER_ACK_PROPERTY = "提醒確認(From 藝人)"
 # Tasks 這一欄是 rollup（經 關聯專案 取 Projects 的 專案類型），不是 select。
 # Notion 欄位說明寫著「自動繼承關聯專案的專案類型，勿手動維護」。
 TASK_PROJECT_TYPE_PROPERTY = "專案類型"
-# M7-06：Tasks 的「關聯藝人」要改名為「相關人士」，改名時只動這一行（且必須與 Notion 同一次切換）。
-TASK_ARTIST_PROPERTY = "關聯藝人"
-# Projects 也有同名欄位，不在 M7-06 範圍，分開放免得一起被改掉。
+# M7-11（2027-01-01）：Tasks 的「關聯藝人」改名「執行人員」（同仁、老師也選這裡）、「相關同仁」改名「知會人員」。
+# 由新到舊，兩個名稱都認得，Notion 什麼時候改名都不會中斷。
+TASK_ARTIST_PROPERTY = "執行人員"
+TASK_ARTIST_PROPERTIES = (TASK_ARTIST_PROPERTY, "關聯藝人")
+# Projects 的「關聯藝人」沒有改名，分開放免得一起被改掉。
 PROJECT_ARTIST_PROPERTY = "關聯藝人"
-# M6-05：公司同仁收通知。關聯藝人指向 Artists，同仁在 People，一個 relation 只能指向一個資料庫，
+# M6-05：公司同仁收通知。執行人員指向 Artists，知會人員在 People，一個 relation 只能指向一個資料庫，
 # 所以另開這欄（relation → People）。欄位不存在時讀成空清單，不影響藝人通知。
-TASK_STAFF_PROPERTY = "相關同仁"
+TASK_STAFF_PROPERTY = "知會人員"
+TASK_STAFF_PROPERTIES = (TASK_STAFF_PROPERTY, "相關同仁")
 # M4-25：任務總表開啟「子項目」後的兩個自我關聯欄位（Johnny 在 Notion 建，名稱照這裡）。
 # 欄位不存在時讀成空清單：沒有母任務、也沒有子任務，行為和以前一樣。
 TASK_PARENT_PROPERTY = "母任務"
@@ -1511,8 +1538,10 @@ async def get_discord_tasks_for_artist(artist_page_id: str) -> list[TaskItem]:
     只認直接關聯，不追專案。要含專案間接關聯請用
     `get_tasks_for_artist(..., discord_visible_only=True)`。
     """
-    pages = await _query_tasks_requiring_discord_display(
-        [{"property": TASK_ARTIST_PROPERTY, "relation": {"contains": artist_page_id}}]
+    pages = await _with_task_artist_property(
+        lambda name: _query_tasks_requiring_discord_display(
+            [{"property": name, "relation": {"contains": artist_page_id}}]
+        )
     )
     return await _to_tasks_with_page_descriptions(_drop_split_pages(pages))
 
@@ -1969,12 +1998,13 @@ def _build_formal_arrangement_task_props(
     teacher_page_ids: list[str] | None = None,
     project_page_ids: list[str] | None = None,
     discord_visible: bool = True,
+    artist_property: str = TASK_ARTIST_PROPERTY,
 ) -> dict:
     props = {
         "任務名稱": _title(name),
         "任務狀態": _select("尚未開始"),
         "任務類型": _select(task_type),
-        TASK_ARTIST_PROPERTY: _relation(artist_page_ids),
+        artist_property: _relation(artist_page_ids),
         "是否開放提交": _checkbox(False),
         "Discord 顯示": _checkbox(discord_visible),
     }
@@ -2022,7 +2052,8 @@ async def create_formal_arrangement_task(
     discord_visible: bool = True,
 ) -> TaskItem:
     """建立由時間池確認出的正式／待確認安排 Task。"""
-    props = _build_formal_arrangement_task_props(
+    build_props = functools.partial(
+        _build_formal_arrangement_task_props,
         name=name,
         task_type=task_type,
         artist_page_ids=artist_page_ids,
@@ -2034,8 +2065,12 @@ async def create_formal_arrangement_task(
         project_page_ids=project_page_ids,
         discord_visible=discord_visible,
     )
-    page = await notion_api.create_page(
-        config.DS_TASKS, props, children=_task_description_children(description)
+    page = await _with_task_artist_property(
+        lambda artist_property: notion_api.create_page(
+            config.DS_TASKS,
+            build_props(artist_property=artist_property),
+            children=_task_description_children(description),
+        )
     )
     return await _to_task_with_page_description(page)
 
@@ -2126,7 +2161,7 @@ def is_task_submittable(task: TaskItem) -> bool:
 #
 # 任務總表一筆任務只有一組欄位（任務狀態、收到時間、修改期限…）。4 位藝人共用一份要交件的作業時，
 # 一人交了其他人就交不了、第一個人按收到就算全部收到、一人回報問題整份被收回。所以要交件的共用任務
-# 一律拆成每位藝人一份「子任務」，母任務只留給營運看與通知相關同仁，不派給藝人、不進提醒與逾期。
+# 一律拆成每位藝人一份「子任務」，母任務只留給營運看與通知知會人員，不派給藝人、不進提醒與逾期。
 
 
 def is_split_parent(task: TaskItem) -> bool:
@@ -2292,13 +2327,12 @@ async def create_split_child(
     revision_deadline: datetime | None = None,
 ) -> str:
     """建一份子任務，回傳 page id。名稱和母任務一樣（Drive 資料夾照名稱找，才接得上）；
-    相關同仁不複製（同仁只在母任務收一次通知）；內頁不複製（讀母任務的）。"""
+    知會人員不複製（同仁只在母任務收一次通知）；內頁不複製（讀母任務的）。"""
     from services import task_split
 
     props = split_sync_props(parent, list(task_split.SYNC_FIELDS))
     props.update({
         "任務狀態": _select(status),
-        TASK_ARTIST_PROPERTY: _relation([artist_page_id]),
         TASK_PARENT_PROPERTY: _relation([parent.page_id]),
     })
     if notified_at is not None:
@@ -2307,7 +2341,9 @@ async def create_split_child(
         props["Discord 收到時間"] = _date(acknowledged_at)
     if revision_deadline is not None:
         props["修改期限"] = _date(revision_deadline)
-    page = await notion_api.create_page(config.DS_TASKS, props)
+    page = await _with_task_artist_property(
+        lambda name: notion_api.create_page(config.DS_TASKS, {**props, name: _relation([artist_page_id])})
+    )
     return page["id"]
 
 

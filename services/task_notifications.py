@@ -17,7 +17,7 @@ REVIEW_HOW_TO = (
     "・**Notion**：打開上面的提交頁，先在 `審核回饋` 寫幾句，再把 `審核狀態` 改成「通過」或「需修改」。小律每分鐘檢查一次，改完就會通知藝人。\n"
     "・**Discord**：到 `營運操作` 頻道打 `/審核提交`，選這筆提交，按「通過」或「需修改」，再填回饋。"
 )
-STAFF_HEADER ="👥 同仁知會：你是這個任務的相關同仁，這則僅供通知，不需要按收到。"
+STAFF_HEADER ="👥 同仁知會：你是這個任務的知會人員，這則僅供通知，不需要按收到。"
 # M3-30 小律的口吻：派發卡、課後作業卡的按鈕提示
 DISPATCH_PROMPT = "看完沒問題就按「收到任務」，小律會幫你告訴公司；不行的話按「有問題・無法配合」跟小律說。"
 ASSIGNMENT_PROMPT = "看過作業要求就按「收到任務」，小律會幫你告訴公司。"
@@ -35,7 +35,7 @@ def strip_artist_prompts(text: str) -> str:
 
 
 def staff_message(artist_content: str) -> str:
-    """M6-05：發給相關同仁的版本。沿用藝人那份內容（同樣不含 Notion 網址），
+    """M6-05：發給知會人員的版本。沿用藝人那份內容（同樣不含 Notion 網址），
     拿掉只對藝人有意義的交件指引與按鈕提示——同仁不在 Artists，/我的任務 查不到這筆，也沒有按鈕。"""
     body = _ARTIST_ONLY_PROMPTS.sub(
         "", artist_content.replace(SUBMIT_GUIDE, "").replace(_OLD_SUBMIT_GUIDE, ""),
@@ -94,7 +94,7 @@ def notification_message(task: TaskItem, *, name: str = "", detail: bool = False
 
 
 def is_assignment_dispatchable(task: TaskItem) -> bool:
-    """課後作業已由控方開放，且仍需通知關聯藝人。"""
+    """課後作業已由控方開放，且仍需通知執行人員。"""
     return bool(
         task.discord_visible
         and task.open_for_submission

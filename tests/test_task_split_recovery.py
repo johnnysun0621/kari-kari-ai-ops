@@ -13,7 +13,7 @@ def test_partial_split_never_routes_an_uncreated_child_to_parent(monkeypatch):
     a, b, c = sim.make_artists(3)
     parent = sim.task("partial", [a, b], notified=NOW)
     sim.split_round()
-    sim.set_task(parent, {"關聯藝人": _rel([a, b, c])})
+    sim.set_task(parent, {"執行人員": _rel([a, b, c])})
     assert sim.resolve(parent, c) is None
 
 
@@ -83,7 +83,7 @@ def test_restart_during_split_only_dispatches_to_new_artist(monkeypatch, tmp_pat
         else:
             asyncio.run(task_split.run_once())
     assert len(sim.children(parent)) == 1
-    sim.set_task(parent, {"關聯藝人": _rel([a, b, c])})
+    sim.set_task(parent, {"執行人員": _rel([a, b, c])})
     asyncio.run(task_split.run_once())
     asyncio.run(task_split.run_once())
     assert len(sim.children(parent)) == 3

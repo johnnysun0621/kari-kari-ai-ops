@@ -55,7 +55,7 @@ def next_action(
 def teacher_message(task: TaskItem, artist_names: list[str]) -> str:
     ended = class_ended_at(task)
     when = ended.strftime("%m/%d %H:%M") if ended else "未設定"
-    who = "、".join(artist_names) or "（未關聯藝人）"
+    who = "、".join(artist_names) or "（未選執行人員）"
     return (
         "📝 **課後提醒**\n"
         f"課程：**{task.name}**｜學生：{who}｜上課時間：{when}\n"
@@ -98,7 +98,7 @@ def teacher_digest_message(entries: list[tuple[TaskItem, list[str], int]]) -> st
     for task, artist_names, count in entries:
         ended = class_ended_at(task)
         when = ended.strftime("%m/%d %H:%M") if ended else "未設定"
-        who = "、".join(artist_names) or "（未關聯藝人）"
+        who = "、".join(artist_names) or "（未選執行人員）"
         nth = f"｜已提醒第 {count} 天" if count > 1 else ""
         lines.append(f"・**{task.name}**｜{who}｜{when}{nth}")
     lines.append("發布後由營運結案；結案前每天會提醒一次。")

@@ -5,7 +5,7 @@
 
 - 同一輪、同一位藝人 2 筆以上 → 一則合併訊息：清單＋「看某一筆的詳細」（展開在同一則）＋「✅ 全部收到」＋「⚠️ 某一筆有問題」
 - 只有 1 筆 → 原本的任務卡（收到任務＋有問題）
-- 相關同仁也合併成一則清單（沒有按鈕）
+- 知會人員也合併成一則清單（沒有按鈕）
 - 發新通知前，同一任務發給同一個人的舊通知先刪掉（舊的合併訊息還有別的任務沒被取代就保留）
 - 收到之後仍可回報問題；已交件、修改中的任務不能用按鈕回報
 
@@ -174,8 +174,8 @@ def reported_card_line(task: TaskItem, at: datetime) -> str:
 
 
 def staff_bundle_text(tasks: list[TaskItem], artist_names, deadline_text) -> str:
-    """相關同仁的合併知會（沒有按鈕）。artist_names(task) 回傳這筆的藝人名稱清單。"""
-    lines = [f"👥 **同仁知會（{len(tasks)}）**：你是這些任務的相關同仁，這則僅供通知，不需要按任何按鈕。"]
+    """知會人員的合併知會（沒有按鈕）。artist_names(task) 回傳這筆的藝人名稱清單。"""
+    lines = [f"👥 **同仁知會（{len(tasks)}）**：你是這些任務的知會人員，這則僅供通知，不需要按任何按鈕。"]
     for task in tasks:
         names = "、".join(artist_names(task))
         lines.append(f"・{strip_notion_links(task.name)}｜{deadline_text(task)}" + (f"｜藝人：{names}" if names else ""))

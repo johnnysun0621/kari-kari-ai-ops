@@ -139,7 +139,7 @@ def build_staff_items(
     queued_task_ids: set[str],
     now: datetime | None = None,
 ) -> list[BriefingItem]:
-    """相關同仁（M6-05）的早報：跟自己有關的已逾期、需修改、已過截止等確認、快到期；同仁不用按收到，所以沒有那一區。"""
+    """知會人員（M6-05）的早報：跟自己有關的已逾期、需修改、已過截止等確認、快到期；同仁不用按收到，所以沒有那一區。"""
     now = now or datetime.now(config.TZ)
     items = []
     for task in tasks:
@@ -157,7 +157,7 @@ def build_staff_items(
     return sorted(items, key=sort_key)[:MAX_ITEMS]
 
 
-STAFF_FOOTER = "你是這些任務的相關同仁，這則只是讓你知道進度。想看某一筆的內容，用下方選單。"
+STAFF_FOOTER = "你是這些任務的知會人員，這則只是讓你知道進度。想看某一筆的內容，用下方選單。"
 
 
 def _acked_tag(acked_on: str | None, today: date) -> str:

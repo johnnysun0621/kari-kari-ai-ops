@@ -463,7 +463,7 @@ def test_同仁早報_只列自己有關的_沒有我都看到了(monkeypatch):
     assert "任務late" in content and "任務soon" in content
     assert "任務new" not in content, "同仁不用按收到，不列那一區"
     assert "任務not_mine" not in content
-    assert "相關同仁" in content
+    assert "知會人員" in content
     assert [child.custom_id for child in view.children] == ["briefing_detail:20261020"]
 
 
